@@ -1,4 +1,6 @@
-# The Binding of Isaac: Repentance+ - native aarch64 port for AISLPC RG52 Mini
+# The Binding of Isaac: Repentance+ - native aarch64 port
+
+For the AISLPC RG52 Mini (RK3562, dArkOS).
 
 Beta 1.0, 2 December 2026.
 

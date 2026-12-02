@@ -53,7 +53,7 @@ The game reads the pad directly through SDL2 and `gamecontrollerdb.txt`;
 
 The port and the full build instructions are at:
 
-https://github.com/erofey88/the-binding-of-isaac-repentance-plus-native-aarch64-port
+https://github.com/erofey88/isaac-repentance-plus-native-aarch64
 
 The binary is produced from your own copy of the game with the scripts in
 `sources/isaac-switch-native/tools/`; see `BUILDING.md` in that repository.
