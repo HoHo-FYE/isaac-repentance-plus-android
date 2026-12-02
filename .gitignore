@@ -1,0 +1,24 @@
+# game-derived files: never commit these
+isaac.aarch64
+isaac.segs.bin
+data/
+saves/
+shots/
+log.txt
+crash.txt
+prof.txt
+data-check.txt
+WRONG-VERSION.txt
+.verified
+
+# local build output
+build/
+dist_*/
+*.zip
+*.7z
+*.tar.gz
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store

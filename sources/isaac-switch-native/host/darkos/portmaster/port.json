@@ -1,0 +1,40 @@
+{
+  "version": 4,
+  "name": "isaac_repentance.zip",
+  "items": [
+    "Isaac Repentance.sh",
+    "isaac_repentance"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "The Binding of Isaac: Repentance+",
+    "porter": [
+      "erofey88"
+    ],
+    "desc": "The Binding of Isaac: Repentance+ running as native aarch64 code on the AISLPC RG52 Mini (dArkOS/ArkOS). The game's own x86-64 executable is statically recompiled to C and built for ARM; there is no x86 emulator inside.",
+    "desc_md": null,
+    "inst": "You must own The Binding of Isaac: Rebirth with all DLC up to Repentance+ v1.9.7.17 (Steam buildid 22878971). Copy the resources folder and savedatapath.txt from your copy into ports/isaac_repentance/data/ and start the port. The launcher verifies the files on the first run.",
+    "inst_md": "You must own **The Binding of Isaac: Rebirth** with all DLC up to **Repentance+**, version **1.9.7.17** (Steam buildid **22878971**).\n\nCopy the `resources` folder and `savedatapath.txt` into `ports/isaac_repentance/data/`, so that `data/resources/packed/afterbirthp.a` exists.\n\nThe launcher checks the version files on the first run and refuses to start if the copy is from another version. If Steam has a newer build, the exact depot can be downloaded from the Steam console (`steam://open/console`):\n\n```\ndownload_depot 250900 3353471 6419402182541538861\n```",
+    "genres": [
+      "action",
+      "rpg"
+    ],
+    "image": null,
+    "rtr": false,
+    "exp": false,
+    "runtime": [],
+    "store": [
+      {
+        "name": "Steam",
+        "gameurl": "https://store.steampowered.com/app/250900/The_Binding_of_Isaac_Rebirth/",
+        "developerurl": "https://nicalis.com/"
+      }
+    ],
+    "availability": "paid",
+    "reqs": [],
+    "arch": [
+      "aarch64"
+    ],
+    "min_glibc": "2.29"
+  }
+}

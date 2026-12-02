@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./Isaac Repentance.sh</path>
+    <name>The Binding of Isaac: Repentance+</name>
+    <desc>The Binding of Isaac: Repentance+ as native aarch64 code: the game's own x86-64 executable translated to C and compiled for the device, with no x86 emulator inside.
+
+Isaac is a roguelike dungeon crawler. You play as Isaac, a boy who escapes into the basement and fights through randomly generated floors of monsters, items and bosses.
+
+The game files are not included. You must own the Steam version, v1.9.7.17 (buildid 22878971), and copy its resources folder into the port's data folder.</desc>
+    <releasedate>20241118T000000</releasedate>
+    <developer>Edmund McMillen, Florian Himsl, Nicalis</developer>
+    <publisher>Nicalis</publisher>
+    <genre>Action / Roguelike</genre>
+    <image>./isaac_repentance/cover.png</image>
+  </game>
+</gameList>

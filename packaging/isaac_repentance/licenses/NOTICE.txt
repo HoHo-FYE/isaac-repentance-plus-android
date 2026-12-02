@@ -1,0 +1,27 @@
+NOTICE
+======
+
+The game The Binding of Isaac: Rebirth / Repentance+ and all of its assets,
+including the files under data/ and the recompiled game code in
+isaac.aarch64 and isaac.segs.bin, are the property of Edmund McMillen,
+Florian Himsl and Nicalis, Inc. They are not covered by the licenses below.
+
+This package does not grant any right to redistribute those files. The
+person who assembled it from their own Steam copy must not publish the
+game data, the binary or the memory image. The open-source licenses cover
+only the port's own source code (sources/isaac-switch-native) and the
+libraries listed here.
+
+gamecontrollerdb.txt comes from
+https://github.com/mdqinc/SDL_GameControllerDB and is distributed under the
+zlib license.
+
+Libraries shipped in libs.aarch64/:
+
+  libopenal.so.1   OpenAL Soft 1.19.1   LGPL-2.0-or-later
+  libsndio.so.7.0  sndio                 ISC
+  libbsd.so.0      libbsd                BSD-2-Clause, BSD-3-Clause, ISC
+  libmd.so.0       libmd                 BSD-2-Clause, BSD-3-Clause, ISC
+
+SDL2, EGL and OpenGL ES are provided by the device firmware and are not
+shipped here.
