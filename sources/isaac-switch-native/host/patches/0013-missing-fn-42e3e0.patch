@@ -1,0 +1,25 @@
+--- a/scripts/recomp/host/src/missing_fns.c
++++ b/scripts/recomp/host/src/missing_fns.c
+@@ -304,3 +304,22 @@
+             "[selftest] isaac_guest_longjmp reached in the host-only build\n");
+     abort();
+ }
++
++/* ---------------------------------------------------------------------- *
++ * 0x0042e3e0 -- one-line getter reached only through a code pointer:
++ *
++ *     mov eax, dword ptr [ecx + 0x1340]
++ *     ret
++ *
++ * Trapped as "indirect call to 0x0042e3e0 from 0x008a60ba resolves to
++ * neither a host shim nor a lifted function" on the first run start after
++ * the mods were mounted (Android port, 2026-12-03): the call goes through
++ * a slot the mod-facing code reads, nothing calls it directly, and the
++ * previous function (0x0042e3c0..0x0042e3e0) abuts it without the int3
++ * padding orphan_starts.py requires, so the start was never in the lift
++ * set. Returns the member at this+0x1340; writes no flags; its `ret` pops
++ * the return address. */
++void sub_0042e3e0(CpuState *restrict s) {
++    s->EAX = isaac_r32(s->ECX + 0x1340u);
++    rc_ret(s);
++}
