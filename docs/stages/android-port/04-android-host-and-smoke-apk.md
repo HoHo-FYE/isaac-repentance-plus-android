@@ -19,9 +19,15 @@
 
 - `llvm-readelf -l`：三个 .so 的 LOAD Align 均为 0x4000（16 KB）。
 - `apksigner verify --print-certs`：签名有效。
-- **真机空场景验证待做**（本机当前无 adb 设备接入）：需在 Android 17 / 8e5 设备上 `adb install isaac-smoke.apk`，启动后 logcat 应依次出现 GL_VENDOR/GL_VERSION、OpenAL device、heartbeat、`empty scene done: frames=1800 audio=1`。
+- **MuMu 模拟器验收通过**（x86_64 Android 15，ARM 转译执行 arm64 库；Android 17 真机验收按约定后补）：
+  - `adb install` → `am start com.isaacrebirth.port/.MainActivity` 成功；
+  - 窗口/渲染：SDL 建窗 1920x1080，`GL_VENDOR=Qualcomm GL_VERSION=OpenGL ES 3.2`；
+  - 音频：`OpenAL device=OpenAL Soft, 440 Hz tone playing`；
+  - 完整运行：`empty scene done: frames=1800 audio=1`（30 秒无崩溃干净退出）；
+  - 生命周期（KEYCODE_SLEEP/WAKEUP 触发）：`onPause → lifecycle: enter background → onStop`，随后 `onStart → onResume → lifecycle: enter foreground`，恢复后心跳帧继续推进。
+  - 注：MuMu 的 HOME 键不产生前台切换，覆盖式启动也不会 pause 活动中的 Activity；休眠/唤醒是本环境下最可靠的生命周期触发方式。
 
 ## 遗留项
 
-- T4 的真机验收未完成——设备接入后补跑并更新此文档。
+- Android 17 真机（8e5）复验待做——本次验收在 MuMu（Android 15 / x86_64 + ARM 转译）完成，真机差异点（原生 arm64、16 KB 页、高刷屏）需在设备接入后补测。
 - T5 起把 `smoke_main.c` 替换为游戏入口（`libisaac.so` 的 main 驱动 + guest/ 资源布局）。
