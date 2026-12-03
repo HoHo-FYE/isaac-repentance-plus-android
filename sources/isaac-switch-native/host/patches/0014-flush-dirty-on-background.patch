@@ -1,6 +1,6 @@
 --- a/scripts/recomp/host/src/host_shims_fs.c
 +++ b/scripts/recomp/host/src/host_shims_fs.c
-@@ -1011,6 +1011,15 @@
+@@ -1010,6 +1010,16 @@
      isaac_guest_free(fp);
      cpu->EAX = 0;
  }

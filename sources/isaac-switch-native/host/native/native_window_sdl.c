@@ -386,14 +386,8 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
          * entries, entry[0] = controller object). */
         uint32_t list_start = isaac_r32(0xc80068 + 8);
         uint32_t list_end   = isaac_r32(0xc80068 + 12);
-        static int fix_dbg;
-        if (fix_dbg < 20) {
-            ++fix_dbg;
-            fprintf(stderr, "[native][sdl] fix: list=%08x..%08x\n", list_start, list_end);
-        }
         if (list_start && list_end > list_start) {
             uint32_t dev_entry = isaac_r32(list_start);   /* entry[0]  */
-            if (fix_dbg <= 20) fprintf(stderr, "[native][sdl] fix: dev=%08x\n", dev_entry);
             if (dev_entry) {
                     uint32_t mask = 0;
                     if (w & 0x0001) mask |= 1u << 2;   /* DPad Up    -> UP       */
@@ -427,20 +421,6 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
                 }
             }
         }
-
-    /* One line per state change proves whether the pad reaches the guest. */
-    static uint16_t last_w;
-    static int16_t last_ax[4];
-    static int logged;
-    if (logged < 24 && (w != last_w || s[0] != last_ax[0] || s[1] != last_ax[1] ||
-                        s[2] != last_ax[2] || s[3] != last_ax[3])) {
-        ++logged;
-        fprintf(stderr, "[native][sdl] pad %04x axes %d %d %d %d%s, %d raw buttons, %d axes\n",
-                w, s[0], s[1], s[2], s[3], g_pad ? " (mapped)" : " (raw)",
-                g_pad ? 0 : SDL_JoystickNumButtons(g_js), g_pad ? 0 : SDL_JoystickNumAxes(g_js));
-        last_w = w;
-        memcpy(last_ax, s, sizeof s);
-    }
     return 1;
 }
 

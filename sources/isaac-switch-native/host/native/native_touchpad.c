@@ -239,14 +239,6 @@ void isaac_touchpad_event(const SDL_Event *e) {
         if (g_f[i].zone != Z_NONE && g_f[i].id == id) { slot = i; break; }
     }
 
-    static int dbg;
-    if (dbg < 60 && (down || up)) {
-        ++dbg;
-        fprintf(stderr, "[native][touchpad] %s id=%lld at %.2f,%.2f zone=%d\n",
-                down ? "down" : "up", (long long)id, x, y,
-                down ? hit_zone(x, y) : (slot >= 0 ? g_f[slot].zone : -2));
-    }
-
     if (down) {
         if (slot >= 0) return;                    /* duplicate down */
         for (int i = 0; i < MAX_FINGERS; ++i) {
