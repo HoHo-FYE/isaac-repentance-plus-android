@@ -253,6 +253,63 @@ void isaac_touchpad_event(const SDL_Event *e) {
 
 /* ---- overlay (render thread) --------------------------------------------- */
 
+/* 5x7 bitmap font for the button labels: one glyph is 5 column bytes,
+ * bit 0 = top row. Only the characters the overlay prints. */
+static const unsigned char *glyph5x7(char c) {
+    static const unsigned char A[5] = {0x7E, 0x09, 0x09, 0x09, 0x7E};
+    static const unsigned char B[5] = {0x7F, 0x49, 0x49, 0x49, 0x36};
+    static const unsigned char X[5] = {0x63, 0x14, 0x08, 0x14, 0x63};
+    static const unsigned char Y[5] = {0x03, 0x04, 0x78, 0x04, 0x03};
+    static const unsigned char L[5] = {0x7F, 0x40, 0x40, 0x40, 0x40};
+    static const unsigned char R[5] = {0x7F, 0x19, 0x29, 0x49, 0x06};
+    static const unsigned char S[5] = {0x26, 0x49, 0x49, 0x49, 0x30};
+    static const unsigned char T[5] = {0x01, 0x01, 0x7F, 0x01, 0x01};
+    static const unsigned char D1[5] = {0x00, 0x42, 0x7F, 0x40, 0x00};
+    switch (c) {
+    case 'A': return A;
+    case 'B': return B;
+    case 'X': return X;
+    case 'Y': return Y;
+    case 'L': return L;
+    case 'R': return R;
+    case 'S': return S;
+    case 'T': return T;
+    case '1': return D1;
+    default:  return NULL;
+    }
+}
+
+/* A label as one batch of pixel quads (GL_TRIANGLES, 6 vertices each),
+ * centred on (cx, cy). Returns the number of floats written. */
+static int label(float *dst, float cx, float cy, int scale, const char *s,
+                 float cr, float cg, float cb, float ca) {
+    int len = (int)strlen(s);
+    if (len < 1 || scale < 1) return 0;
+    float w = (float)(len * 6 - 1) * (float)scale;
+    float x0 = cx - w * 0.5f, y0 = cy - 7.0f * (float)scale * 0.5f;
+    int k = 0;
+    for (int i = 0; i < len; ++i) {
+        const unsigned char *g = glyph5x7(s[i]);
+        if (!g) continue;
+        for (int col = 0; col < 5; ++col) {
+            for (int row = 0; row < 7; ++row) {
+                if (!(g[col] & (1u << row))) continue;
+                float x = x0 + (float)(i * 6 + col) * (float)scale;
+                float y = y0 + (float)row * (float)scale;
+                float s2 = (float)scale;
+                float vx[4][2] = {{x, y}, {x + s2, y}, {x + s2, y + s2}, {x, y + s2}};
+                int tri[6] = {0, 1, 2, 0, 2, 3};
+                for (int t = 0; t < 6; ++t) {
+                    dst[k++] = vx[tri[t]][0];
+                    dst[k++] = vx[tri[t]][1];
+                    dst[k++] = cr; dst[k++] = cg; dst[k++] = cb; dst[k++] = ca;
+                }
+            }
+        }
+    }
+    return k;
+}
+
 static GLuint g_prog, g_vbo, g_vao;
 static GLint g_a_pos, g_a_col, g_u_vp;
 
@@ -335,19 +392,20 @@ void isaac_touchpad_draw(int dw, int dh) {
     g_dw = dw;
     g_dh = dh;
 
-    static float buf[6 * 28 * 10];
+    static float buf[16384];
     int counts[10], first[10], nfan = 0, k = 0;
     uint16_t buttons = atomic_load(&g_buttons);
     static const int zones[] = { Z_A, Z_B, Z_X, Z_Y, Z_L, Z_R, Z_START };
     static const uint16_t bits[] = { BIT_A, BIT_B, BIT_X, BIT_Y, BIT_L1, BIT_R1, BIT_START };
+    static const char *names[] = { "A", "B", "X", "Y", "L1", "R1", "START" };
 
     for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
         float cx, cy, r;
         zone_center(zones[i], &cx, &cy, &r);
         int on = (buttons & bits[i]) != 0;
-        first[nfan] = k;
+        first[nfan] = k / 6;
         k += fan(&buf[k], cx, cy, r, on ? 0.55f : 1.0f, 1.0f, on ? 0.55f : 1.0f,
-                 on ? 0.55f : 0.18f, 22);
+                 on ? 0.55f : 0.28f, 22);
         counts[nfan++] = 24;
     }
 
@@ -369,12 +427,25 @@ void isaac_touchpad_draw(int dw, int dh) {
         float d = sqrtf(dx * dx + dy * dy);
         if (d > hr && d > 0.001f) { kx = ox + dx / d * hr; ky = oy + dy / d * hr; }
     }
-    first[nfan] = k;
+    first[nfan] = k / 6;
     k += fan(&buf[k], ox, oy, hr, 1.0f, 1.0f, 1.0f, 0.12f, 24);
     counts[nfan++] = 26;
-    first[nfan] = k;
+    first[nfan] = k / 6;
     k += fan(&buf[k], kx, ky, hr * 0.42f, 1.0f, 1.0f, 1.0f, stick >= 0 ? 0.45f : 0.22f, 20);
     counts[nfan++] = 22;
+
+    /* Labels: one GL_TRIANGLES batch of pixel quads over the discs. */
+    int lab_first = k / 6;
+    for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
+        float cx, cy, r;
+        zone_center(zones[i], &cx, &cy, &r);
+        int scale = zones[i] == Z_START ? (int)(r * 0.065f)
+                 : zones[i] == Z_L || zones[i] == Z_R ? (int)(r * 0.11f)
+                 : (int)(r * 0.16f);
+        if (scale < 2) scale = 2;
+        k += label(&buf[k], cx, cy, scale, names[i], 0.0f, 0.0f, 0.0f, 0.85f);
+    }
+    int lab_count = k / 6 - lab_first;
 
     /* Save the game's GL state: it renders 2D with depth test off and a
      * stale depth buffer, so leaving GL_DEPTH_TEST enabled drops its
@@ -409,6 +480,7 @@ void isaac_touchpad_draw(int dw, int dh) {
     for (int i = 0; i < nfan; ++i) {
         glDrawArrays(GL_TRIANGLE_FAN, first[i], counts[i]);
     }
+    if (lab_count > 0) glDrawArrays(GL_TRIANGLES, lab_first, lab_count);
 
     glUseProgram((GLuint)prev_prog);
     glBindVertexArray((GLuint)prev_vao);
