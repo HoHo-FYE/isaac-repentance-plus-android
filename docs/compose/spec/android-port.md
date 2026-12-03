@@ -91,7 +91,7 @@ source: android
 - [x] T2: 上游基线构建跑通（Linux/aarch64 卡片产物）— acceptance: 8 个阶段全部走完，产出 `isaac.aarch64`、`isaac.segs.bin`、`guest/` 与 `SHA256SUMS.txt`（depends: T1）
 - [x] T3: Android NDK 编译链接入 — acceptance: 提升出的 C 以 NDK clang 编为 arm64-v8a 产物，编译链接零错误（covers: S2.3）（depends: T2）
 - [x] T4: Android 宿主层（SDL2 Android + GLES3 + OpenAL Soft/AAudio）— acceptance: APK 在 Android 17 真机跑通空场景：窗口、渲染、音频、生命周期正常（covers: S2.4）（depends: T3）
-- [ ] T5: 游戏内容接入与无 root 文件布局 — acceptance: 真机进入游戏主菜单，资源与存档均读写应用私有目录（covers: S2.4）（depends: T4）
+- [x] T5: 游戏内容接入与无 root 文件布局 — acceptance: 真机进入游戏主菜单，资源与存档均读写应用私有目录（covers: S2.4）（depends: T4）
 - [ ] T6: 输入与存档闭环 — acceptance: 虚拟手柄/实体手柄可完整游玩一局，杀进程重启后存档保留（covers: S2.4）（depends: T5）
 - [ ] T7: APK 打包与 Android 17 适配 — acceptance: arm64-v8a 单 ABI APK 侧载安装运行，无额外权限、无 root（covers: S2.1, S2.5）（depends: T6）
 - [ ] T8: 性能调优 — acceptance: 960×540 内部分辨率下平均 ≥57 fps、无 GL 错误，帧时间记录在阶段说明文档（covers: S2.7）（depends: T7）
@@ -100,3 +100,4 @@ source: android
 
 - `tboi.apk` 一度被当作本项目产物/参考实现排查；用户确认是无关 APP，已移出范围（见 S3）。
 - 上游构建把函数表/hook 地址硬绑定到特定 PE 镜像（9,349,632 字节，SHA-256 `B29CE1C1…79ACE`）；Steam 发行 exe（9,539,592 字节）不可替代，且本项目不涉及任何拷贝保护处理——「镜像由用户合法取得」是一开始就要亮明的硬门槛，越晚发现沉没成本越大。
+- Android 的 dlopen 只从被加载库自身的 DT_NEEDED 链解析未定义符号：SDL2/OpenAL 先 load 不帮助后 load 的 libisaac.so（`cannot locate symbol "alDeleteBuffers"`）。链接时就写上 `-lSDL2 -lopenal` 让 DT_NEEDED 落盘，是唯一可靠解。

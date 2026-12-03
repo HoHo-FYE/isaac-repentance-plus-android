@@ -104,11 +104,12 @@ PROFILES["darkos"] = {
 }
 
 # Android arm64-v8a (NDK clang, bionic): the game as a shared object the APK
-# loads. SDL2 and OpenAL Soft ship next to it and resolve at load time, so the
-# link only pulls in what the NDK itself provides (EGL/GLESv2 stubs, log, z, m)
-# and leaves the rest undefined. The Debian sysroot's SDL2 and AL headers are
-# kept reachable through -idirafter only: a plain -I on its /usr/include would
-# shadow bionic's libc headers with glibc ones.
+# loads. SDL2 and OpenAL Soft ship next to it in the same lib directory; they
+# are linked here (DT_NEEDED) because Android's dlopen resolves a library's
+# undefined symbols only from its own dependency chain - loading libSDL2.so
+# and libopenal.so first does not help. The Debian sysroot's SDL2 and AL
+# headers are kept reachable through -idirafter only: a plain -I on its
+# /usr/include would shadow bionic's libc headers with glibc ones.
 ANDROID_API = os.environ.get("ISAAC_ANDROID_API", "26")
 ANDROID_TARGET = "--target=aarch64-linux-android" + ANDROID_API
 _DEB_INC = REPO / ".tools" / "sysroot-arm64" / "sysroot" / "usr" / "include"
@@ -121,7 +122,8 @@ PROFILES["android"] = {
     "ld": ["-shared", ANDROID_TARGET,
            # Android 17 devices run 16 KB pages: every LOAD must be 16K-aligned
            # or the linker refuses to load the library.
-           "-Wl,-z,max-page-size=16384"],
+           "-Wl,-z,max-page-size=16384",
+           "-L", str(REPO / ".tools" / "android-deps" / "lib")],
     "gl": True,
     "sdl": True,
     "exe": "libisaac.so",
@@ -483,7 +485,7 @@ def main() -> int:
         exe = out / variant / prof.get("exe", "isaac_native")
         if prof.get("shared"):
             r = sh([args.cc] + prof["ld"] + args.ld_flags.split() + ["-o", str(exe)] + [str(o) for o in objs]
-                   + ["-lEGL", "-lGLESv2", "-llog", "-lz", "-lm"])
+                   + ["-lSDL2", "-lopenal", "-lEGL", "-lGLESv2", "-llog", "-lz", "-lm"])
         else:
             if prof.get("sdl"):
                 gl_libs = ["-lSDL2", "-lEGL", "-lGLESv2", "-lopenal"]

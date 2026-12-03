@@ -53,13 +53,19 @@ def main() -> int:
     obj = OUT / "obj"
     obj.mkdir(exist_ok=True)
 
-    # 1. libmain.so: the smoke scene against SDL2/OpenAL from android-deps.
+    # 1. libmain.so: the game entry (game_main.c) against the recompiled game.
+    #    libisaac.so comes from build_native.py --profile android; SDL2/OpenAL
+    #    resolve at load time from the libraries packed next to it.
+    isaac_so = Path(r"E:\GitHub\tboiPC\sources\isaac-build\out\browsing-android\android\libisaac.so")
+    if not isaac_so.exists():
+        sys.exit("missing %s (run build_native.py --profile android)" % isaac_so)
     main_so = obj / "libmain.so"
     run([CLANG, "--target=aarch64-linux-android" + API,
          "-shared", "-fPIC", "-O2",
          "-I", DEPS / "include" / "SDL2", "-I", DEPS / "include",
-         HERE / "smoke_main.c", "-o", main_so,
-         "-L", DEPS / "lib", "-lSDL2", "-lopenal", "-lGLESv2", "-llog", "-lm",
+         HERE / "game_main.c", "-o", main_so,
+         "-L", DEPS / "lib", "-L", isaac_so.parent,
+         "-lisaac", "-lSDL2", "-llog", "-lm",
          "-Wl,-z,max-page-size=16384"])
 
     # 2. classes.dex: SDL2's org.libsdl.app glue + our MainActivity.
@@ -89,6 +95,7 @@ def main() -> int:
     libs = {
         "lib/arm64-v8a/libSDL2.so": DEPS / "lib" / "libSDL2.so",
         "lib/arm64-v8a/libopenal.so": DEPS / "lib" / "libopenal.so",
+        "lib/arm64-v8a/libisaac.so": isaac_so,
         "lib/arm64-v8a/libmain.so": main_so,
     }
     with zipfile.ZipFile(unaligned, "a", zipfile.ZIP_DEFLATED) as z:
@@ -105,7 +112,7 @@ def main() -> int:
              "-keypass", "android", "-alias", "androiddebugkey",
              "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
              "-dname", "CN=Isaac Port Debug"])
-    final = OUT / "isaac-smoke.apk"
+    final = OUT / "isaac-game.apk"
     run([BUILD_TOOLS / "apksigner.bat", "sign",
          "--ks", ks, "--ks-pass", "pass:android", "--key-pass", "pass:android",
          "--out", final, aligned])
