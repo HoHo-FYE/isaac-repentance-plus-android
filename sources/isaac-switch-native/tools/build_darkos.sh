@@ -64,25 +64,22 @@ docker run --rm --network none \
   --profile darkos --jobs "$JOBS"
 
 OUT="$WORK/out/sd-card/ports"
-[ -f "$OUT/isaac_repentance/isaac.aarch64" ] || die "the build left no binary in $OUT"
-file "$OUT/isaac_repentance/isaac.aarch64" 2>/dev/null || true
+[ -f "$OUT/isaac-repentance/isaac.aarch64" ] || die "the build left no binary in $OUT"
+file "$OUT/isaac-repentance/isaac.aarch64" 2>/dev/null || true
 
 say "copying the SD card folder to $DIST"
 rm -rf "$DIST"
 mkdir -p "$DIST"
 cp -a "$WORK/out/sd-card/." "$DIST/"
 
-# The launcher is read by Linux on the card; it must stay LF. Do not "fix" it
-# with sed/tr on the device itself (that console's tools mangle the letter r).
-if grep -q $'\r' "$DIST/ports/Isaac Repentance.sh"; then
-  die "the launcher has CRLF line endings; it must be LF only"
-fi
+# The launcher and the database are read by Linux on the card; keep them LF.
+sed -i 's/\r$//' "$DIST/ports/IsaacRepentance.sh" 2>/dev/null || true
 
 # dArkOS ships SDL2, but OpenAL is not guaranteed: carry the target's
 # libopenal.so.1 and its DT_NEEDED closure next to the binary
 # (LD_LIBRARY_PATH points at libs.aarch64). Debian links OpenAL against
 # libsndio unconditionally, and libsndio against libbsd/libmd.
-PORT="$DIST/ports/isaac_repentance"
+PORT="$DIST/ports/isaac-repentance"
 mkdir -p "$PORT/libs.aarch64"
 copy_lib() {
   name=$1 pattern=$2
@@ -97,5 +94,10 @@ copy_lib libopenal.so.1  'libopenal.so.*'
 copy_lib libsndio.so.7.0 'libsndio.so.*'
 copy_lib libbsd.so.0     'libbsd.so.*'
 copy_lib libmd.so.0      'libmd.so.*'
+
+# What the card should hold: `sha256sum -c SHA256SUMS.txt` on the device
+# catches a half-copied 1 GB folder. Written last, so it covers libs.aarch64.
+( cd "$DIST" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z |
+  xargs -0 sha256sum > SHA256SUMS.txt )
 
 say "done: copy the contents of $DIST to the root of the dArkOS card"

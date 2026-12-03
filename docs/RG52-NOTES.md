@@ -1,7 +1,7 @@
 # RG52 Mini notes
 
 These are the measurements and settings behind the defaults in
-`packaging/Isaac Repentance.sh`.
+`packaging/IsaacRepentance.sh`.
 
 ## Frame pipeline
 
@@ -29,22 +29,28 @@ scale; 1.0 is the tested default.
 
 ## Governors
 
-dArkOS usually runs a port through `sudo perfmax`, but EmulationStation starts
-the launcher directly, so no governor setup happens automatically. The
-launcher raises the CPU and devfreq governors to `performance` with `sudo -n`
-and restores the old values on exit. If `sudo` is unavailable, the writes fail
-silently and the game still starts, but at the `ondemand` floor it can drop to
-about 13 fps.
+dArkOS usually runs a port through `sudo perfmax`, but EmulationStation or the
+M3 launcher starts the port directly, so no governor setup happens
+automatically. The launcher raises the CPU and devfreq governors to
+`performance` with `sudo -n` and restores the old values on exit. If `sudo` is
+unavailable, the writes fail silently and the game still starts, but at the
+`ondemand` floor it can drop to about 13 fps.
 
 ## Measured result
 
-Final acceptance run with the shipped launcher:
+Acceptance run of the 1.9.7.20 build on the card, 3 December 2026:
 
-- 1800 frames presented;
-- 0 GL errors;
-- no crash;
-- median 16.53 ms per frame in the steady windows, 16.5-17.6 ms typical;
-- about 57-60 fps.
+- 300 frames presented, 0 GL errors, no crash;
+- launcher exit 0; `sha256sum -c` over the 1 GB folder: every line OK;
+- the run is a boot-and-menu test, so its average frame time includes loading
+  and is not the steady-state number.
+
+Steady state on the same host code, measured over 1800 frames on the
+1.9.7.17 build:
+
+- 16.5-17.6 ms per frame, about 57-60 fps;
+- internal 960x540 buffer upscaled to 1280x720;
+- render thread on, vsync off.
 
 ## Diagnostics
 
@@ -53,11 +59,16 @@ CPU use, tick rate and frequencies. Adding `ISAAC_PERF_SAMPLES=1` runs the
 200 Hz SIGPROF sampler and writes `prof.txt`. The binary keeps its symbol
 table, so `tools/symbolize_prof.py` can name the PCs on a PC.
 
+The shipped launcher leaves `ISAAC_PERF=0`; the build folder's `log.txt`
+still records boot errors and a `crash.txt` dump is written if the game dies.
+
 ## Known harmless log noise
 
 - `ERROR: Could not queue pageflip: -16` (about 38 times) - the render thread
   occasionally submits while the previous flip is still pending; the frame is
   dropped and the next one is presented.
+- `AL lib: (EE) alc_cleanup: 1 device not closed` - OpenAL's cleanup warning
+  at exit; the game has already quit.
 - Missing language `.a` files - the game probes for optional localizations.
 - `XInputGetCapabilitiesEx_proc` missing - the game's XInput path is not used
   on this device; SDL2 handles the pad.

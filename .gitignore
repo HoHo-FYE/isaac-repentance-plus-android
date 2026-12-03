@@ -1,6 +1,9 @@
 # game-derived files: never commit these
 isaac.aarch64
 isaac.segs.bin
+*.segs.bin
+guest/
+libs.aarch64/
 data/
 saves/
 shots/
@@ -14,6 +17,9 @@ WRONG-VERSION.txt
 # local build output
 build/
 dist_*/
+.tools/
+sysroot-arm64/
+tools/bin/
 *.zip
 *.7z
 *.tar.gz

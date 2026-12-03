@@ -364,10 +364,8 @@ static uint64_t g_perf_last_swap_ns, g_perf_last_cpu_ns;
 static unsigned long long g_perf_last_ticks;
 static uint32_t g_perf_last_tick;
 static double g_ph[5];                 /* pump, pad, draw, swap, gpu drain (ms, this frame) */
-static double g_perf_gl_wall;          /* wall time inside the GL wrappers, guest pass */
 static unsigned long long g_perf_last_fault[2];             /* minor, major */
 static unsigned long long g_perf_last_gl[5];                /* calls, waits, sleeps, wait ns, busy ns */
-static uint64_t g_present_mark;        /* queue position of the posted present */
 
 /* native_glq.c: what the render thread did with the frame's GL calls. Zero
  * when the queue is off, which is the ISAAC_NATIVE_GLQ=0 A/B. */
@@ -375,13 +373,6 @@ extern void isaac_glq_stats(unsigned long long *cmds, unsigned long long *waits,
                             unsigned long long *sleeps, unsigned long long *wait_ns,
                             unsigned long long *busy_ns);
 extern int isaac_glq_notes(char *out, size_t cap);
-/* With the queue on, the present below runs on the render thread (the one that
- * owns the context) and the game thread only waits for the previous frame's
- * present, so the guest builds pass n+1 while pass n is still on the GPU. */
-extern int isaac_glq_active(void);
-extern void isaac_glq_post(void (*fn)(const void *), const void *data, size_t bytes);
-extern void isaac_glq_wait(uint64_t mark);
-extern uint64_t isaac_glq_mark(void);
 
 static uint64_t mono_ns(void) {
     struct timespec ts;
@@ -492,16 +483,10 @@ static void append_freqs(char *out, size_t cap) {
     }
 }
 
-static void isaac_gl_report_hook(void) {
-    extern void isaac_gl_wall_report(void) __attribute__((weak));
-    if (isaac_gl_wall_report) isaac_gl_wall_report();
-}
-
 static void perf_init(void) {
     const char *e = getenv("ISAAC_PERF");
     g_perf = e && *e == '1';
     if (!g_perf) return;
-    atexit(isaac_gl_report_hook);
     char freqs[512] = "";
     append_freqs(freqs, sizeof freqs);
     long max = read_long_file("/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq");
@@ -567,7 +552,6 @@ static void perf_dump_samples(void) {
 static void perf_term(int sig) {
     (void)sig;
     perf_dump_samples();
-    isaac_gl_report_hook();
     _exit(0);
 }
 
@@ -690,10 +674,10 @@ static void perf_frame(double pass_ms, double present_ms) {
     char freqs[512] = "";
     if ((g_perf_drawn % 300) == 0) append_freqs(freqs, sizeof freqs);
     fprintf(stderr,
-            "[perf] %u drawn  pass %.1f ms  present %.1f (pump %.1f pad %.1f draw %.1f swap %.1f gpu %.1f)  glwall %.1f"
+            "[perf] %u drawn  pass %.1f ms  present %.1f (pump %.1f pad %.1f draw %.1f swap %.1f gpu %.1f)"
             "  cpu %.0f%%  tick %.1f/s  gl %.0f/%.0f ms busy/wait %llu calls %llu waits (%llu slept)"
             "  faults %llu/%llu  mem %ld MB%s%s\n",
-            g_perf_drawn, pass_ms, present_ms, g_ph[0], g_ph[1], g_ph[2], g_ph[3], g_ph[4], g_perf_gl_wall,
+            g_perf_drawn, pass_ms, present_ms, g_ph[0], g_ph[1], g_ph[2], g_ph[3], g_ph[4],
             cpu, tps, gl_busy, gl_wait,
             gl[0] - g_perf_last_gl[0], gl[1] - g_perf_last_gl[1], gl[2] - g_perf_last_gl[2],
             minf - g_perf_last_fault[0], majf - g_perf_last_fault[1], mem_available_mb(),
@@ -715,27 +699,7 @@ static void perf_frame(double pass_ms, double present_ms) {
 
 /* ---- FBO: the game's 960x540 surface, scaled to the drawable ----------------- */
 
-static float g_screen_scale = 1.0f;   /* the screen target, as a fraction of the game's surface */
-
 static int fbo_make(int w, int h) {
-    /* ISAAC_NATIVE_SCALE: the screen target is the game's surface times this
-     * (0.5 = half each way, a quarter of the pixels). host_gl_webgl.c hands
-     * every viewport set for framebuffer 0 to isaac_native_screen_viewport()
-     * below, so the guest's 960x540 canvas lands correctly in the smaller
-     * target, and present() scales it back up to the drawable. The GPU fill is
-     * what bounds a frame here: measured on the device, half size cut the
-     * frame's GPU drain from 6.5 to 2.2 ms. */
-    {
-        const char *e = getenv("ISAAC_NATIVE_SCALE");
-        if (e && *e) {
-            float v = (float)atof(e);
-            if (v >= 0.25f && v <= 1.0f) g_screen_scale = v;
-        }
-    }
-    w = (int)((float)w * g_screen_scale + 0.5f);
-    h = (int)((float)h * g_screen_scale + 0.5f);
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
     glGenTextures(1, &g_fbo_tex);
     glBindTexture(GL_TEXTURE_2D, g_fbo_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -762,7 +726,6 @@ static int fbo_make(int w, int h) {
     }
     g_fw = w;
     g_fh = h;
-    fprintf(stderr, "[native][sdl] screen target %dx%d (scale %.2f)\n", w, h, (double)g_screen_scale);
     return 1;
 }
 
@@ -770,17 +733,6 @@ static void fbo_bind(void) {
     if (!g_fbo_ok) return;
     glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
     glViewport(0, 0, g_fw, g_fh);
-}
-
-/* host_gl_webgl.c calls this for every viewport the guest sets while its own
- * framebuffer 0 (the display) is bound: the target is smaller than the game's
- * surface by g_screen_scale, so the canvas scales into it. */
-void isaac_native_screen_viewport(int *x, int *y, int *w, int *h) {
-    if (g_screen_scale == 1.0f) return;
-    *x = (int)((float)*x * g_screen_scale + 0.5f);
-    *y = (int)((float)*y * g_screen_scale + 0.5f);
-    *w = (int)((float)*w * g_screen_scale + 0.5f);
-    *h = (int)((float)*h * g_screen_scale + 0.5f);
 }
 
 /* The game's "screen" target: host_gl_webgl.c redirects a guest bind of
@@ -793,9 +745,6 @@ uint32_t isaac_native_screen_fbo(void) { return g_fbo_ok ? g_fbo : 0; }
 /* Scale the game's surface into the drawable, black bars outside, then swap.
  * The game draws into the FBO again from the next frame on. */
 static void probe_fbo(void) {
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("ISAAC_PROBE_FBO"); on = (e && *e == '1') ? 1 : 0; }
-    if (!on) return;
     static unsigned n;
     ++n;
     if (n != 40u && n != 120u && n != 300u) return;
@@ -881,10 +830,6 @@ static void present(void) {
     fbo_bind();
 }
 
-/* Queued behind the pass's draws: with the render thread this is the only
- * place the window's framebuffer is touched. */
-static void present_cmd(const void *p) { (void)p; present(); }
-
 /* ---- entry points native_gl.c uses ------------------------------------------ */
 
 int isaac_native_window_open(int w, int h) {
@@ -956,16 +901,8 @@ int isaac_native_window_open(int w, int h) {
         return 0;
     }
     SDL_GL_MakeCurrent(g_win, g_ctx);
-    /* ISAAC_NATIVE_VSYNC=0: swap without waiting for the next vblank. The game
-     * has no pacing of its own on this port, so with vsync on a frame that
-     * misses its vblank costs a whole extra interval (and 17 ms of "pass"
-     * becomes 33), which is what the slow frames show. */
-    {
-        const char *e = getenv("ISAAC_NATIVE_VSYNC");
-        int vs = (e && *e == '0') ? 0 : 1;
-        if (SDL_GL_SetSwapInterval(vs) != 0) {
-            fprintf(stderr, "[native][sdl] vsync %d: %s (unpaced)\n", vs, SDL_GetError());
-        }
+    if (SDL_GL_SetSwapInterval(1) != 0) {
+        fprintf(stderr, "[native][sdl] vsync: %s (unpaced)\n", SDL_GetError());
     }
     SDL_GL_GetDrawableSize(g_win, &g_draw_w, &g_draw_h);
 
@@ -983,37 +920,13 @@ int isaac_native_window_open(int w, int h) {
 
 void isaac_native_window_swap(void) {
     if (!g_win) return;
-    /* Wall time the guest pass spent inside the GL wrappers: if a 140 ms frame
-     * shows 100+ ms here, one GL call is blocking on the driver; if it shows
-     * a few ms, the time is the guest's own code. */
-    { extern double isaac_gl_wall_take(void) __attribute__((weak));
-      g_perf_gl_wall = isaac_gl_wall_take ? isaac_gl_wall_take() : 0.0; }
     uint64_t t0 = mono_ns();
     pump_events();
     uint64_t t1 = mono_ns();
     pad_scan();
     uint64_t t2 = mono_ns();
-    /* host_gl_clientarrays.c: a fresh vertex ring for the next frame (see there).
-     * Queued GL, so it is ordered after this pass's draws. */
-    { extern void isaac_ca_frame(void) __attribute__((weak));
-      if (isaac_ca_frame) isaac_ca_frame(); }
-    uint64_t t3;
-    if (isaac_glq_active()) {
-        /* Wait for the *previous* pass's present, not this one: the render
-         * thread then has this pass's draws and its route to the display
-         * while the game thread already builds the next pass. */
-        isaac_glq_wait(g_present_mark);
-        isaac_glq_post(present_cmd, NULL, 0);
-        g_present_mark = isaac_glq_mark();
-        t3 = mono_ns();
-        /* present() records its own phases on the render thread; they arrive
-         * one frame late here, which is why ISAAC_PERF reads them per frame. */
-        g_ph[2] = g_ph[3] = 0.0;
-        g_ph[4] = 0.0;
-    } else {
-        present();
-        t3 = mono_ns();
-    }
+    present();
+    uint64_t t3 = mono_ns();
     g_ph[0] = (double)(t1 - t0) / 1e6;                 /* event pump */
     g_ph[1] = (double)(t2 - t1) / 1e6;                 /* pad scan */
     perf_frame(g_perf_last_swap_ns ? (double)(t0 - g_perf_last_swap_ns) / 1e6 : 0.0,

@@ -1,0 +1,30 @@
+# Everything built from the game stays here: upstream checkout, lifted C,
+# memory image, game bundle, executables, NROs, saves, logs.
+build/
+
+# Never commit game or console binaries, keys or saves.
+*.exe
+*.dll
+*.nro
+*.nso
+*.nacp
+*.elf
+*.keys
+*.dat
+*.a
+*.segs.bin
+__pycache__/
+*.pyc
+
+# arm64 libraries unpacked from Debian (tools/fetch_arm64_libs.py)
+sysroot-arm64/
+tools/bin/
+
+# The autopilot's downloads and toolchain (build-rg52.cmd / rg52_build.py):
+# CPython, Zig, PortableGit, the upstream checkout, Lua, the sysroot.
+.tools/
+
+
+# The build output, including the assembled card folder (game data):
+dist_darkos_rg52mini/
+

@@ -2,14 +2,19 @@
 
 For the AISLPC RG52 Mini (RK3562, dArkOS).
 
-Beta 1.0, 2 December 2026.
+Source release v1.1, 3 December 2026. Game version 1.9.7.20.
 
 This is a source and packaging repository for the RG52 Mini port of
-**The Binding of Isaac: Repentance+** (PC v1.9.7.17). The game's own x86-64
-executable was statically recompiled to C and then compiled for aarch64 with
+**The Binding of Isaac: Repentance+** (PC v1.9.7.20). The game's own x86-64
+executable is statically recompiled to C and then compiled for aarch64 with
 SDL2, OpenGL ES 3.0 and OpenAL Soft. There is no x86 emulator inside: game
 logic, the Lua modding layer, audio, saves and the gamepad all run as native
 ARM code.
+
+The build is automatic: `build-rg52.cmd` needs only your game folder and the
+DRM-free executable image. It downloads the pinned Python, Zig, Git, the
+upstream sources, Lua and the arm64 libraries, runs the pipeline and leaves a
+card-ready folder.
 
 ## This repository does not contain the game
 
@@ -18,41 +23,44 @@ public release:
 
 - `isaac.aarch64` - the recompiled game executable
 - `isaac.segs.bin` - the game's memory image
-- `data/` - `resources/` and `savedatapath.txt` from the game
+- `guest/` - `resources/` and `savedatapath.txt` from the game
 - `cover.png` / `screenshot.png` made from gameplay art
 - any other game code, data or asset
 
-The public release is a source overlay: the port's own launcher, PortMaster
-metadata, build scripts, documentation and a text-only cover. You need your
-own copy of the game to build a working port.
+The public release is source and packaging: the port's own launcher,
+PortMaster metadata, build scripts and documentation. You need your own copy
+of the game to build a working port.
 
 ## Tested on
 
 - AISLPC RG52 Mini (RK3562, 4x Cortex-A53, Mali-G52, KMSDRM)
 - dArkOS on an EASYROMS card, 1280x720 panel
-- 1800 frames, CPU and GPU at the `performance` governor, 0 GL errors, no crash
+- 300-frame acceptance run of the shipped build: 300 frames presented,
+  0 GL errors, no crash, launcher exit 0
 - steady state 16.5-17.6 ms per frame (about 57-60 fps) at an internal
-  960x540 buffer upscaled to 1280x720
+  960x540 buffer upscaled to 1280x720, measured over 1800 frames on the
+  previous 1.9.7.17 build; the host code path is the same
 
 ## Repository layout
 
 ```
 packaging/
-  Isaac Repentance.sh                 launcher with the first-run version check
-  isaac_repentance/
+  IsaacRepentance.sh                  launcher (no game-file hash check)
+  isaac-repentance/
     port.json                         PortMaster metadata (schema 4)
     gameinfo.xml                      EmulationStation metadata
     README.md                         player notes
-    data.manifest                     SHA-256 + size of the 22 game files
     gamecontrollerdb.txt              SDL gamepad database
     cover.png                         text-only cover (no game art)
     licenses/                         GPL-3.0 and library licences
 sources/isaac-switch-native/
-  host/                               RG52 host code and build scripts
+  build-rg52.cmd                      one-command Windows build
+  tools/rg52_build.py                 autopilot: input check, downloads, pipeline
+  host/                               RG52 host code, versions, build scripts
   tools/                              Windows/Linux build helpers
   docker/                             reproducible build container
 docs/
-  RG52-NOTES.md                       RG52-specific performance notes
+  RG52-NOTES.md                       RG52 performance notes and measurements
 BUILDING.md                           how to reproduce the build
 RELEASE_NOTES.md                      public source release notes
 LICENSE                               GPL-3.0-or-later
@@ -63,9 +71,23 @@ LICENSE                               GPL-3.0-or-later
 See [BUILDING.md](BUILDING.md). In short, you need:
 
 - your own copy of The Binding of Isaac: Rebirth with all DLC up to
-  Repentance+, version 1.9.7.17 (Steam buildid 22878971);
-- a legally obtained DRM-free x86-64 executable of that exact version;
-- Windows 10/11, Ghidra 12.x, Emscripten, Python 3.14 and Zig 0.17.
+  Repentance+, version 1.9.7.20 (Steam build 26934614);
+- a legally obtained DRM-free x86-64 executable image of that exact version;
+- Windows 10/11 x64, 16 GB of RAM and about 10 GB of free disk.
+
+Then run, from the repository root:
+
+```bat
+build-rg52.cmd --game "D:\SteamLibrary\steamapps\common\The Binding of Isaac Rebirth"
+```
+
+Everything else is downloaded on the first run. The result is a complete
+card folder with `ports/IsaacRepentance.sh`, the binary, the memory image,
+`guest/`, `libs.aarch64/` and `SHA256SUMS.txt`.
+
+The launcher does not hash-check the game files: the build is made from your
+own copy, and only the PE image has to be the one the recompiled addresses
+belong to.
 
 This project does not contain and does not describe any tool for removing
 copy protection. Use a DRM-free copy you obtained legitimately, or get
@@ -73,21 +95,21 @@ permission from the rights holder.
 
 ## Installing a build you made
 
-Copy `packaging/` plus your built `isaac.aarch64`, `isaac.segs.bin`,
-`libs.aarch64/` and `data/` into the card:
+Copy the contents of the produced folder to the root of the card:
 
 ```
-/roms/ports/Isaac Repentance.sh
-/roms/ports/isaac_repentance/
+/roms/ports/IsaacRepentance.sh
+/roms/ports/isaac-repentance/isaac.aarch64
+/roms/ports/isaac-repentance/isaac.segs.bin
+/roms/ports/isaac-repentance/guest/...
+/roms/ports/isaac-repentance/libs.aarch64/...
 ```
 
-On the first run the launcher hashes eight version files and checks the size
-of all 22 files in `data/`. It writes `data/.verified` only on success. Every
-later run re-checks that all 22 files are present with the expected sizes.
-`ISAAC_VERIFY=full` hashes the whole 1.07 GB.
+The `isaac-repentance` folder must sit next to `IsaacRepentance.sh`. On the
+device, `cd /roms && sha256sum -c SHA256SUMS.txt` verifies the copy.
 
-If the files do not match v1.9.7.17, the launcher refuses to start and writes
-`WRONG-VERSION.txt` next to `log.txt`.
+If you built the port on another machine and only want to install it, the
+files above are the whole port; the launcher needs nothing else.
 
 ## Controls
 
@@ -112,7 +134,8 @@ The defaults are tuned for the RG52 Mini:
 - `ISAAC_NATIVE_VSYNC=0` - no compositor, show the frame as soon as it is ready
 - `ISAAC_NATIVE_GLQ_WINDOW=1` - render thread, about 57 fps instead of 30
 - `ISAAC_NATIVE_SCALE=1.0` - internal 960x540 buffer, upscaled to 1280x720
-- `ISAAC_PERF=0`, `ISAAC_PERF_SAMPLES=0` - diagnostics off
+- `ISAAC_PERF=0`, `ISAAC_PERF_SAMPLES=0` - diagnostics off in the shipped
+  launcher; the build folder's `log.txt` still records boot errors
 
 `ISAAC_PERF=1` prints a per-60-frame line to `log.txt`; adding
 `ISAAC_PERF_SAMPLES=1` writes `prof.txt` for `tools/symbolize_prof.py`.
@@ -121,7 +144,7 @@ The defaults are tuned for the RG52 Mini:
 
 The game and all files derived from it are copyright Edmund McMillen,
 Florian Himsl and Nicalis, Inc. They are not included here. Do not redistribute
-`isaac.aarch64`, `isaac.segs.bin`, `data/` or gameplay artwork.
+`isaac.aarch64`, `isaac.segs.bin`, `guest/` or gameplay artwork.
 
 The port's own source code is licensed under GPL-3.0-or-later; see `LICENSE`.
 The launcher, metadata and documentation in this repository are part of that

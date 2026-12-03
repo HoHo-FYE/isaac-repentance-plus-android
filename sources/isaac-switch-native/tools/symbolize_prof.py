@@ -105,6 +105,49 @@ def read_samples(path: Path) -> tuple[int, list[tuple[int, int]]]:
     return base, out
 
 
+def read_maps(path: Path) -> list[tuple[int, int, str]]:
+    """Return (start, end, module) for the executable mappings of the run.
+
+    native_window_sdl.c writes prof.maps next to prof.txt: one
+    "start-end path" per executable region. PCs outside the binary are in a
+    shared library (libmali, libc, ...) and only these mappings say which.
+    """
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if not parts:
+            continue
+        rng = parts[0].split("-")
+        if len(rng) != 2:
+            continue
+        try:
+            start, end = int(rng[0], 16), int(rng[1], 16)
+        except ValueError:
+            continue
+        out.append((start, end, parts[1].strip() if len(parts) > 1 else "(anon)"))
+    out.sort()
+    return out
+
+
+def read_symbol_dump(path: Path) -> list[tuple[int, str]]:
+    """Read `nm -D --defined-only lib.so` output into (address, name)."""
+    syms = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            continue
+        try:
+            addr = int(parts[0], 16)
+        except ValueError:
+            continue
+        syms.append((addr, parts[2]))
+    syms.sort()
+    return syms
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -119,7 +162,28 @@ def main(argv=None) -> int:
                     help="only this thread's samples (see the per-thread table)")
     ap.add_argument("--threads", action="store_true",
                     help="only print the per-thread summary")
+    ap.add_argument("--maps", type=Path, default=None,
+                    help="prof.maps written by the same run: name the library a PC belongs to")
+    ap.add_argument("--sym", action="append", default=[], metavar="MODULE=FILE",
+                    help="`nm -D --defined-only lib.so` output for that module "
+                         "(repeatable; FILE may also be the local .so)")
     args = ap.parse_args(argv)
+
+    # Which shared object each sample landed in. Module names come from the
+    # run's own /proc/self/maps, so a 0x7f... PC becomes "libmali" instead of
+    # an unreadable number.
+    modules: list[tuple[int, int, str]] = read_maps(args.maps) if args.maps else []
+    module_bins = {m.split("=", 1)[0]: Path(m.split("=", 1)[1])
+                   for m in args.sym if "=" in m}
+    syms_by_module: dict[str, list[tuple[int, str]]] = {}
+    for name, path in module_bins.items():
+        syms_by_module[name] = read_symbol_dump(path)
+
+    def module_of(pc: int):
+        for start, end, name in modules:
+            if start <= pc < end:
+                return start, end, name
+        return None
 
     funcs = read_functions(args.binary)
     if not funcs:
@@ -138,11 +202,63 @@ def main(argv=None) -> int:
         raise SystemExit(f"{args.profile}: no samples for tid {args.tid}")
     per_thread = collections.Counter(tid for _, tid in raw)
 
+    # Split the samples by the object they landed in. A PC inside a library is
+    # not "past the last symbol" of the game -- it is 80% of the profile, and
+    # the module name is what says whether the driver or the game owns it.
+    by_module: collections.Counter[str] = collections.Counter()
+    own: collections.Counter[int] = collections.Counter()
+    for pc, n in samples.items():
+        hit = module_of(pc)
+        if hit is None or Path(hit[2]).name == args.binary.name:
+            own[pc] += n
+        else:
+            by_module[hit[2]] += n
+    total_all = sum(samples.values())
+    if by_module and not args.threads:
+        print(f"binary  : {args.binary}")
+        print(f"profile : {args.profile}  (base {base:#x}, "
+              f"{'ET_EXEC: PCs are virtual addresses, base not subtracted' if exec_like else 'PIE: base subtracted'})")
+        print(f"samples : {total_all}  ~{total_all / args.rate:.1f} s of CPU at {args.rate:g} Hz")
+        print("threads : " + "  ".join(f"{tid}={n} ({100.0 * n / sum(per_thread.values()):.0f}%)"
+                                       for tid, n in per_thread.most_common()))
+        print()
+        print("where the CPU was:")
+        for name, n in by_module.most_common():
+            print(f"{100.0 * n / total_all:6.2f}  {n:9d}  {Path(name).name}")
+        print(f"{100.0 * sum(own.values()) / total_all:6.2f}  {sum(own.values()):9d}  {args.binary.name}")
+        print()
+        # Resolve the hottest library symbols when a dump was provided.
+        for name, n in by_module.most_common():
+            syms = None
+            for key, table in syms_by_module.items():
+                if key in name or Path(key).name in name:
+                    syms = table
+                    break
+            if not syms:
+                continue
+            starts = [a for a, _ in syms]
+            lo = next(s for s, e, p in modules if p == name)
+            hits: collections.Counter[str] = collections.Counter()
+            for pc, c in samples.items():
+                hit = module_of(pc)
+                if hit is None or hit[2] != name:
+                    continue
+                off = pc - lo
+                i = bisect.bisect_right(starts, off) - 1
+                hits[syms[i][1] if i >= 0 else f"[+0x{off:x}]"] += c
+            if hits:
+                print(f"top in {Path(name).name}:")
+                for sym, c in hits.most_common(10):
+                    print(f"{100.0 * c / n:6.2f}  {c:9d}  {sym}")
+                print()
+        if args.threads:
+            return 0
+
     addrs = [f[0] for f in funcs]
-    total = sum(samples.values())
+    total = sum(own.values())
     hits: collections.Counter[str] = collections.Counter()
     offsets: dict[str, collections.Counter[int]] = collections.defaultdict(collections.Counter)
-    for pc0, n in samples.items():
+    for pc0, n in own.items():
         pc = pc0 - shift
         i = bisect.bisect_right(addrs, pc) - 1
         if i < 0:
@@ -154,16 +270,18 @@ def main(argv=None) -> int:
         if i >= 0:
             offsets[name][pc - funcs[i][0]] += 1
 
-    print(f"binary  : {args.binary}")
-    print(f"profile : {args.profile}  (base {base:#x}, "
-          f"{'ET_EXEC: PCs are virtual addresses, base not subtracted' if exec_like else 'PIE: base subtracted'})")
-    print(f"samples : {total}  ~{total / args.rate:.1f} s of CPU at {args.rate:g} Hz")
-    if len(per_thread) > 1:
-        print("threads : " + "  ".join(f"{tid}={n} ({100.0 * n / sum(per_thread.values()):.0f}%)"
-                                       for tid, n in per_thread.most_common()))
-    if args.threads:
+    if not by_module:
+        print(f"binary  : {args.binary}")
+        print(f"profile : {args.profile}  (base {base:#x}, "
+              f"{'ET_EXEC: PCs are virtual addresses, base not subtracted' if exec_like else 'PIE: base subtracted'})")
+        print(f"samples : {total}  ~{total / args.rate:.1f} s of CPU at {args.rate:g} Hz")
+        if len(per_thread) > 1:
+            print("threads : " + "  ".join(f"{tid}={n} ({100.0 * n / sum(per_thread.values()):.0f}%)"
+                                           for tid, n in per_thread.most_common()))
+        print()
+    if not total:
         return 0
-    print()
+    print(f"in {args.binary.name}: {total} samples ({100.0 * total / total_all:.1f}% of the run)")
     width = max([len(n) for n in hits] + [8])
     shown = hits.most_common(args.max if args.max > 0 else None)
     print(f"{'%':>6}  {'samples':>9}  {'symbol':<{width}}  hottest offset")

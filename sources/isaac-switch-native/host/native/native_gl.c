@@ -426,13 +426,6 @@ static EGLDisplay open_display(void) {
 static int open_context(void);
 static void open_context_cmd(void *ok) { *(int *)ok = open_context(); }
 void isaac_native_perf_begin(void) __attribute__((weak));
-#ifndef __SWITCH__
-/* The window (and with it SDL and the context) is made on the thread that
- * draws, so the game thread can keep running the guest while the render
- * thread submits and presents. */
-static void open_window_cmd(void *ok) { *(int *)ok = isaac_native_window_open(SURFACE_W, SURFACE_H); }
-static void close_window_cmd(void *p) { (void)p; isaac_native_window_close(); }
-#endif
 
 int isaac_native_gl_ready(void) {
     if (g_state) return g_state > 0;
@@ -440,20 +433,14 @@ int isaac_native_gl_ready(void) {
 #ifndef __SWITCH__
     const char *win = getenv("ISAAC_NATIVE_WINDOW");
     if (win && *win == '1') {
-        /* ISAAC_NATIVE_GLQ_WINDOW=0 keeps the window path single-threaded. */
-        const char *qw = getenv("ISAAC_NATIVE_GLQ_WINDOW");
-        int ok = 0;
-        if ((!qw || *qw != '0') && isaac_glq_start()) {
-            isaac_glq_run(open_window_cmd, &ok);
-            if (!ok) isaac_glq_stop();          /* nothing to close then */
-        } else {
-            ok = isaac_native_window_open(SURFACE_W, SURFACE_H);
-        }
-        if (!ok) {
-            fprintf(stderr, "[native][gl] SDL window failed\n");
+        if (!isaac_native_window_open(SURFACE_W, SURFACE_H)) {
+            fprintf(stderr, "[native][gl] GLFW window failed\n");
             return 0;
         }
-        g_window = g_state = 1;                 /* the window printed its banner */
+        g_window = g_state = 1;
+        fprintf(stderr, "[native][gl] %s | %s | %s, window %dx%d\n",
+                (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
+                (const char *)glGetString(GL_VERSION), SURFACE_W, SURFACE_H);
         return 1;
     }
 #endif
@@ -866,18 +853,7 @@ void isaac_native_gl_release_thread(void) {
 void isaac_native_gl_shutdown(void) {
     if (g_state <= 0) return;
 #ifndef __SWITCH__
-    if (g_window) {
-        /* Close on the thread that owns the context: the queue drains every
-         * frame still posted before it gets there. */
-        if (isaac_glq_active()) {
-            isaac_glq_run(close_window_cmd, NULL);
-            isaac_glq_stop();
-        } else {
-            isaac_native_window_close();
-        }
-        g_state = 0;
-        return;
-    }
+    if (g_window) { isaac_native_window_close(); g_state = 0; return; }
 #endif
     STAGE("gl: release current");
     if (isaac_glq_active()) isaac_native_gl_release_thread();

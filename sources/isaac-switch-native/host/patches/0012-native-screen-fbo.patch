@@ -1,0 +1,23 @@
+--- a/scripts/recomp/host/src/host_gl_webgl.c
++++ b/scripts/recomp/host/src/host_gl_webgl.c
+@@ -441,7 +441,19 @@
+     RET0;
+ }
+ GLFN(glAttachShader)         { ENTER; glAttachShader(A(0), A(1)); RET0; }
+-GLFN(glBindFramebuffer)      { ENTER; isaac_glc_fbo_bind(A(0), A(1)); glBindFramebuffer(A(0), A(1)); RET0; }
++/* The guest's framebuffer 0 is the display. A native window may render it
++ * offscreen (the SDL/KMS window scales its 960x540 surface up that way) and
++ * then blit that target to the real screen: the platform layer answers with
++ * its target here, and 0 keeps the plain passthrough everywhere else. */
++uint32_t isaac_native_screen_fbo(void) __attribute__((weak));
++GLFN(glBindFramebuffer) {
++    ENTER;
++    uint32_t name = A(1);
++    if (name == 0 && isaac_native_screen_fbo) name = isaac_native_screen_fbo();
++    isaac_glc_fbo_bind(A(0), name);
++    glBindFramebuffer(A(0), name);
++    RET0;
++}
+ GLFN(glBindRenderbuffer)     { ENTER; isaac_glc_rb_bind(A(1)); glBindRenderbuffer(A(0), A(1)); RET0; }
+ GLFN(glBindTexture) {
+     ENTER;

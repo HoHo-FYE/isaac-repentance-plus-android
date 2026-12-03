@@ -6,14 +6,18 @@ docker/Dockerfile (see GUIDE.md). Everything is checked before anything slow
 starts, finished stages are remembered in <work>/stamps so a run that was cut
 short carries on where it stopped, and each stage keeps its log in <work>/logs.
 
-    build_all.py [--steam] [--check-only] [--progress json] [--export DIR]
+    build_all.py [--steam] [--format nsp|nro] [--check-only] [--progress json] [--export DIR]
+
+--format nsp (the default) prepares an install: the installer NRO and the game
+as a payload it installs as a title on the HOME menu (installer/). --format nro
+is the homebrew NRO with the game's files loose on the SD card, as before.
 
 With --progress json every line on stdout is one JSON object (see emit_json),
 for the builder program in builder/; the text output is for people.
 
 It reads the executable and the game folder and never writes to them. All it
-produces stays under <work>, and the NRO it builds contains the memory image of
-the executable: it is for you alone and must not be shared.
+produces stays under <work>, and the NRO and the payload it builds contain the
+memory image of the executable: they are for you alone and must not be shared.
 """
 from __future__ import annotations
 
@@ -23,21 +27,29 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import versions  # noqa: E402
+
 UPSTREAM_INFO = json.loads((HERE / "upstream.json").read_text(encoding="utf-8"))
 
 # Bump when a stage changes what it produces: older stamps stop counting.
-PIPELINE_VERSION = 1
+# 2: no Ghidra (versions/<v>/functions.txt) and no Emscripten (upstream_steps.py).
+PIPELINE_VERSION = 2
 
 GIB = 1024 ** 3
-MIN_FREE_DISK = 8 * GIB     # see "What you need" in GUIDE.md
-MIN_MEMORY = 8 * GIB        # Ghidra alone asks for a 6 GiB heap
-GHIDRA_HEAP = "6G"
+MIN_FREE_DISK = 6 * GIB     # see "What you need" in GUIDE.md
+MIN_MEMORY = 4 * GIB        # one compile of the largest translated file, plus the rest
+# What one job may take, measured: more memory, more jobs at once (default_jobs).
+JOB_MEMORY = 1536 * 1024 ** 2       # a compile: 1.25 GB peak for the largest translated file
+LIFT_JOB_MEMORY = 2 * GIB           # a lift worker: 1.7 GB, its rescue pass 1.8 GB (3 buckets per part)
+LIFT_BUCKETS_PER_PART = 3           # upstream-patches/0001: a worker's memory grows with each bucket
 
 # What the game has to contain before it is worth starting. The exact list comes
 # later, from the game itself (upstream's ship.py).
@@ -67,13 +79,35 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def remove_tree(path: Path) -> None:
+    """shutil.rmtree that clears Windows' read-only bit first.
+
+    A git checkout copied on Windows (or a copy of it) carries read-only pack
+    files; rmtree(ignore_errors=True) silently keeps them, the folder survives,
+    and the next copytree fails with WinError 183."""
+    def retry(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except OSError:
+            pass
+
+    if not path.exists():
+        return
+    try:
+        shutil.rmtree(path, onexc=retry)
+    except TypeError:  # Python < 3.12
+        shutil.rmtree(path, onerror=lambda f, p, e: retry(f, p, e))
+
+
 def memory_limit() -> int | None:
     """The memory this process can use: the machine's, or a container's limit."""
     limits = []
     try:
         limits.append(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
     except (AttributeError, ValueError, OSError):
-        # Windows: the same number through GlobalMemoryStatusEx.
+        # Windows: os.sysconf does not exist there; the same number comes from
+        # GlobalMemoryStatusEx (the darkos build runs without Docker).
         if os.name == "nt":
             import ctypes
 
@@ -88,7 +122,6 @@ def memory_limit() -> int | None:
             st.dwLength = ctypes.sizeof(MemoryStatusEx)
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
                 limits.append(st.ullTotalPhys)
-        pass
     try:
         text = Path("/sys/fs/cgroup/memory.max").read_text().strip()
         if text != "max":
@@ -117,20 +150,38 @@ def pe_version_hint(exe: Path) -> str:
     return ""
 
 
-def check_exe(exe: Path, expected: str) -> list[str]:
+def identify_exe(exe: Path, root: Path | None = None) -> tuple[list[str], "versions.Version | None"]:
+    """(problems, version): which game version the executable is, and whether it can be built."""
     if not exe.exists():
-        return ["The executable was not found at %s." % exe]
+        return ["The executable was not found at %s." % exe], None
     if not exe.is_file():
         # Docker makes an empty folder when the path it was told to mount does not exist.
-        return ["%s is a folder, not a file. Check the executable's path in your docker run command." % exe]
-    got = sha256_file(exe)
-    if got.lower() != expected.lower():
-        hint = pe_version_hint(exe)
-        return ["The executable is not the one this build needs (see \"The executable\" in GUIDE.md).\n"
-                "    expected sha256 %s\n    this file has   %s\n%s"
-                "    Every address in the build belongs to one exact file, so another one cannot work."
-                % (expected.lower(), got.lower(), hint + "\n" if hint else "")]
-    return []
+        return ["%s is a folder, not a file. Check the executable's path in your docker run command." % exe], None
+    got = sha256_file(exe).lower()
+    known = versions.supported(root)
+    names = ", ".join("v%s (Steam build %s)" % (v.name, v.buildid) for v in known) or "none"
+    v = versions.by_pe_sha256(got, root)
+    if v and v.supported:
+        return [], v
+    if v:
+        return ["This is the executable of v%s, which this builder no longer supports. It supports %s: "
+                "update the game in Steam and use the new executable." % (v.name, names)], None
+    v = versions.by_steam_exe_sha256(got, root)
+    if v:
+        return ["This is Steam's original executable of v%s, still with its DRM. The build needs it without "
+                "the DRM (see \"The executable\" in GUIDE.md)." % v.name], None
+    hint = pe_version_hint(exe)
+    return ["This executable is not a game version this builder knows (sha256 %s). It supports %s. "
+            "If Steam updated the game, a newer builder is needed.%s"
+            % (got, names, "\n" + hint if hint else "")], None
+
+
+def check_exe(exe: Path, expected: str) -> list[str]:
+    """The older single-hash check, kept for callers that know the hash they want."""
+    problems, v = identify_exe(exe)
+    if problems or v.pe_sha256 == expected.lower():
+        return problems
+    return ["The executable is not the one this build needs (expected sha256 %s)." % expected.lower()]
 
 
 def check_game(game: Path) -> list[str]:
@@ -165,15 +216,27 @@ def check_work(work: Path, need_disk: int, memory: int | None) -> list[str]:
     return problems
 
 
+def default_jobs(per_job: int = JOB_MEMORY) -> int:
+    """All CPUs but one, as long as each job has per_job bytes: the translated files
+    are up to 22 MB of C each, and a compile of one takes over a gigabyte."""
+    cpus = max(1, (os.cpu_count() or 4) - 1)
+    memory = memory_limit()
+    if memory is None:
+        return cpus
+    return max(1, min(cpus, (memory - GIB) // per_job))
+
+
 # ---- stages ----------------------------------------------------------------------
 
 class Stage:
     """`produces`, when given, returns the file the stage exists to make: a stamp
     without it does not count (a work folder from before a rename, say)."""
 
-    def __init__(self, name: str, title: str, run, depends_on_options: bool = False, produces=None):
+    def __init__(self, name: str, title: str, run, depends_on_options: bool = False, produces=None,
+                 depends_on_format: bool = False):
         self.name, self.title, self.run = name, title, run
         self.depends_on_options = depends_on_options
+        self.depends_on_format = depends_on_format
         self.produces = produces
 
 
@@ -182,7 +245,7 @@ def emit_json(out, event: str, **fields) -> None:
     texts, then exit 2), checked, stage (number, total, name, title, state
     "skipped" | "running" | "done", seconds), log (the stage log's last line, at
     most every LOG_EVERY seconds), failed (message, log, tail), exporting,
-    exported (path, files), stopped, done (seconds, nro_sha256, sd_card)."""
+    exported (path, files), stopped, done (seconds, nro_sha256, sd_card, format)."""
     fields["event"] = event
     out.write(json.dumps(fields) + "\n")
     out.flush()
@@ -195,7 +258,9 @@ class Runner:
     """Runs stages in order. A stage whose stamp matches is skipped; once one has
     to run, the stages after it run too, since they consume its output."""
 
-    def __init__(self, work: Path, exe_hash: str, options: str, out=sys.stdout, json_mode: bool = False):
+    def __init__(self, work: Path, exe_hash: str, options: str, out=sys.stdout, json_mode: bool = False,
+                 fmt: str = "nsp"):
+        self.fmt = fmt
         self.stamps = work / "stamps"
         self.logs = work / "logs"
         self.exe_hash = exe_hash
@@ -205,8 +270,9 @@ class Runner:
         self.log_path: Path | None = None
 
     def key(self, stage: Stage) -> str:
-        return "%d %s %s %s" % (PIPELINE_VERSION, stage.name, self.exe_hash,
-                                self.options if stage.depends_on_options else "-")
+        key = "%d %s %s %s" % (PIPELINE_VERSION, stage.name, self.exe_hash,
+                               self.options if stage.depends_on_options else "-")
+        return key + " " + self.fmt if stage.depends_on_format else key
 
     def say(self, text: str) -> None:
         if not self.json_mode:
@@ -254,16 +320,10 @@ class Runner:
     def sh(self, cmd: list, cwd: Path | None = None, env: dict | None = None, stdout_to: Path | None = None) -> None:
         """A command, with its output in the stage's log."""
         cmd = [str(c) for c in cmd]
-        # Windows resolves "python" against the PATH the process was started
-        # with, which is not always the venv on PATH: the stages must run under
-        # the interpreter that started this script (it has pypcode, pefile...).
-        if cmd and cmd[0] in ("python", "python3"):
-            cmd[0] = sys.executable
         full_env = dict(os.environ, **(env or {}))
         assert self.log_path
         with open(self.log_path, "a") as log:
             log.write("$ %s\n" % " ".join(cmd))
-
             log.flush()
             target = open(stdout_to, "w") if stdout_to else log
             try:
@@ -311,7 +371,7 @@ def export_sd_card(sd: Path, export: Path) -> int:
     """A copy of the SD card folder at <export>/sd-card, for a work folder the
     user cannot open (a Docker volume, on Windows). Returns the file count."""
     target = export / "sd-card"
-    shutil.rmtree(target, ignore_errors=True)
+    remove_tree(target)
     shutil.copytree(sd, target)
     return sum(1 for p in target.rglob("*") if p.is_file())
 
@@ -322,42 +382,49 @@ def duration(seconds: float) -> str:
 
 def build_stages(args, up: Path, out: Path) -> list[Stage]:
     lift = up / "output" / "recomp" / "lift"
-    threads = args.threads or min(os.cpu_count() or 4, 8)
-    jobs = args.jobs or max(1, (os.cpu_count() or 4) - 1)
+    jobs = args.jobs or default_jobs()
+    lift_jobs = args.jobs or default_jobs(LIFT_JOB_MEMORY)
+    version = args.version
 
     def prepare(r: Runner) -> None:
-        if not (up / "scripts").is_dir():
-            shutil.rmtree(up, ignore_errors=True)
-            shutil.copytree(args.upstream_src, up, symlinks=True)
-        (up / "tools").mkdir(parents=True, exist_ok=True)
+        # Always from scratch: the work folder may hold another version's tree.
+        remove_tree(up)
+        shutil.copytree(args.upstream_src, up, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+        # Our changes to upstream for every version (upstream-patches/), then the version's own.
+        for fix in sorted((HERE / "upstream-patches").glob("*.patch")):
+            r.sh(["patch", "-p1", "--forward", "--batch", "-i", fix], cwd=up)
+        if version.overlay:
+            r.sh(["patch", "-p1", "--forward", "--batch", "-i", version.overlay], cwd=up)
+        pe_py = (up / "scripts" / "decomp" / "tools" / "pe.py").read_text(encoding="utf-8")
+        if 'EXPECTED_SHA256 = "%s"' % version.pe_sha256.upper() not in pe_py:
+            raise StageFailed("the upstream overlay of v%s does not expect its executable" % version.name)
         shutil.copyfile(args.exe, up / "tools" / "isaac-ng.unpacked.exe")
 
-    def ghidra(r: Runner) -> None:
-        r.sh(["node", "scripts/recomp/export-all.mjs", "--stage", "all", "--threads", threads,
-              "--timeout", 240, "--heap", GHIDRA_HEAP], cwd=up)
+    def functions(r: Runner) -> None:
+        r.sh([sys.executable, HERE / "functions_data.py", "write", version.folder, up / "output" / "recomp" / "export"])
 
     def tables(r: Runner) -> None:
-
         for script in (["census/run_all.py"], ["host/boot_tables.py"], ["host/memimage.py"],
-                       ["host/verify_memimage.py"], ["host/gen_shims.py"], ["host/lua_build.py", "--build"]):
-            r.sh(["python", "scripts/recomp/" + script[0]] + script[1:], cwd=up)
-        r.sh(["python", "scripts/decomp/tools/build-pe-index.py"], cwd=up)
+                       ["host/verify_memimage.py"], ["host/gen_shims.py"]):
+            r.sh([sys.executable, "scripts/recomp/" + script[0]] + script[1:], cwd=up)
+        r.sh([sys.executable, "scripts/decomp/tools/build-pe-index.py"], cwd=up)
 
     def starts(r: Runner) -> None:
-        r.sh(["python", "scripts/recomp/lift/prepare_starts.py"], cwd=up)
+        r.sh([sys.executable, "scripts/recomp/lift/prepare_starts.py"], cwd=up)
         union = lift / "starts_union.txt"
         orig = lift / "starts_union.orig.txt"
         extra = lift / "extra_code_pointer_starts.txt"
         shutil.copyfile(union, orig)
-        r.sh(["python", HERE / "extra_code_pointer_starts.py", "--exe", "tools/isaac-ng.unpacked.exe",
+        r.sh([sys.executable, HERE / "extra_code_pointer_starts.py", "--exe", "tools/isaac-ng.unpacked.exe",
               "--starts", orig], cwd=up, stdout_to=extra)
         lines = orig.read_text().splitlines() + extra.read_text().splitlines()
         union.write_text("".join(line + "\n" for line in sorted(set(lines))))
 
     def do_lift(r: Runner) -> None:
         for d in (lift / "gu", lift / "gu.pristine"):
-            shutil.rmtree(d, ignore_errors=True)
-        r.sh(["python", "scripts/recomp/lift/lift_parallel.py", "--jobs", jobs,
+            remove_tree(d)
+        remove_tree(lift / "boot-web-fast")
+        r.sh([sys.executable, "scripts/recomp/lift/lift_parallel.py", "--jobs", lift_jobs,
               "--exe", "tools/isaac-ng.unpacked.exe",
               "--ghidra-functions", "output/recomp/export/functions.jsonl",
               "--fragments-tsv", "output/recomp/export/recovered-functions.tsv",
@@ -367,49 +434,61 @@ def build_stages(args, up: Path, out: Path) -> list[Stage]:
               "--hand-written", "scripts/recomp/host/src/missing_fns.c",
               "--dispatch", "auto", "--max-insns", 100000, "--split-va", "0x30000", "--trace-va",
               "--out", "output/recomp/lift/gu", "--module", "lifted",
-              "--stats", "output/recomp/lift/gu/stats.json"], cwd=up)
-        r.sh(["python", "scripts/recomp/lift/patch_reentry.py", "--dir", "output/recomp/lift/gu",
+              "--stats", "output/recomp/lift/gu/stats.json"], cwd=up,
+             env={"ISAAC_LIFT_BUCKETS_PER_PART": str(LIFT_BUCKETS_PER_PART)})
+        r.sh([sys.executable, "scripts/recomp/lift/patch_reentry.py", "--dir", "output/recomp/lift/gu",
               "--exe", "tools/isaac-ng.unpacked.exe"], cwd=up)
-        shutil.copytree(lift / "gu", lift / "gu.pristine")
-
-    def boot(r: Runner) -> None:
-        # build_boot.py rewrites gu/ in place, so a second run starts from the copy.
-        shutil.rmtree(lift / "gu")
-        shutil.copytree(lift / "gu.pristine", lift / "gu")
-        r.sh(["python", "scripts/recomp/lift/build_boot.py", "--web", "--fast", "--jobs", min(jobs, 4)],
-             cwd=up, env={"ISAAC_CALL_SLIM": "0"})
+        # The patches rewrite gu/ in place; a second run lifts again (minutes, not a copy of 0.5 GB).
+        r.sh([sys.executable, HERE / "upstream_steps.py", "patch", up], cwd=up)
 
     def assets(r: Runner) -> None:
-        r.sh(["python", "scripts/recomp/assets/bundle.py", "build", args.game, ".scratch/game-bundle"], cwd=up)
-        r.sh(["python", "scripts/recomp/assets/ship.py", "build"], cwd=up)
+        r.sh([sys.executable, "scripts/recomp/assets/bundle.py", "build", args.game, ".scratch/game-bundle"], cwd=up)
+        r.sh([sys.executable, HERE / "upstream_steps.py", "index", up], cwd=up)
 
     def nro(r: Runner) -> None:
-        cmd = ["python", HERE / "build_native.py", "--profile", args.profile, "--upstream", up,
+        cmd = [sys.executable, HERE / "build_native.py", "--profile", args.profile, "--upstream", up,
                "--out", out / "browsing-native", "--jobs", jobs]
         r.sh(cmd + ([] if args.steam else ["--no-steam"]))
 
+    def nsp(r: Runner) -> None:
+        variant = nro_path(out, args.steam).parent
+        romfs = variant / "romfs"
+        r.sh([sys.executable, HERE / "installer" / "build.py", "--out", out / "installer"])
+        r.sh([sys.executable, HERE / "installer" / "payload.py", "--elf", variant / "isaac-repentance-ns1-recomp.elf",
+              "--segs", romfs / "isaac.segs.bin", "--index", romfs / "instance_index.json",
+              "--bundle", up / ".scratch" / "game-bundle", "--bench", romfs / "isaac-bench",
+              "--out", payload_dir(out)])
+
     def sd_card(r: Runner) -> None:
-        if args.profile == "switch":
-            make_sd_card(up / ".scratch" / "game-dist" / "instance_index.json",
-                         up / ".scratch" / "game-bundle",
-                         nro_path(out, args.steam, args.profile), out / "sd-card")
-        else:
+        if args.profile != "switch":
+            # The dArkOS/PortMaster folder: ports/IsaacRepentance.sh and
+            # ports/isaac-repentance/ with the binary, its memory image and the
+            # game files the build lists.
             make_port_dist(up / ".scratch" / "game-dist" / "instance_index.json",
                            up / ".scratch" / "game-bundle",
                            nro_path(out, args.steam, args.profile),
                            up / "output" / "recomp" / "host" / "isaac.segs.bin",
                            out / "sd-card")
+        elif args.format == "nsp":
+            make_install_card(out / "installer" / INSTALLER_NRO, payload_dir(out), out / "sd-card")
+        else:
+            make_sd_card(up / ".scratch" / "game-dist" / "instance_index.json", up / ".scratch" / "game-bundle",
+                         nro_path(out, args.steam, args.profile), out / "sd-card")
 
+    nsp_stage = [Stage("nsp", "Preparing the install (NSP payload and installer)", nsp, depends_on_options=True,
+                       produces=lambda: payload_dir(out) / "install.txt")] \
+        if (args.format == "nsp" and args.profile == "switch") else []
     return [
         Stage("prepare", "Preparing the sources", prepare),
-        Stage("ghidra", "Analysing the executable with Ghidra (the long one)", ghidra),
-        Stage("tables", "Building tables, memory image and Lua", tables),
+        Stage("functions", "Listing the game's functions", functions),
+        Stage("tables", "Building tables and the memory image", tables),
         Stage("starts", "Finding function entries", starts),
-        Stage("lift", "Translating the game to C", do_lift),
-        Stage("boot", "Patching the translated code", boot),
+        Stage("lift", "Translating the game to C (the long one)", do_lift),
         Stage("assets", "Indexing the game's files", assets),
-        Stage("nro", "Compiling the game binary", nro, depends_on_options=True, produces=lambda: nro_path(out, args.steam, args.profile)),
-        Stage("sdcard", "Preparing the SD card folder", sd_card, depends_on_options=True),
+        Stage("nro", "Compiling the game binary", nro, depends_on_options=True,
+              produces=lambda: nro_path(out, args.steam, args.profile)),
+    ] + nsp_stage + [
+        Stage("sdcard", "Preparing the SD card folder", sd_card, depends_on_options=True, depends_on_format=True),
     ]
 
 
@@ -418,6 +497,24 @@ def nro_path(out: Path, steam: bool, profile: str = "switch") -> Path:
     if profile == "switch":
         return out / "browsing-native" / variant / "isaac-repentance-ns1-recomp.nro"
     return out / "browsing-native" / variant / "isaac.aarch64"
+
+
+INSTALLER_NRO = "isaac-recomp-installer.nro"
+
+
+def payload_dir(out: Path) -> Path:
+    return out / "nsp" / "install"
+
+
+def make_install_card(installer: Path, payload: Path, sd: Path) -> int:
+    """<sd>/switch/isaac-recomp-installer.nro and the payload it reads from
+    <sd>/switch/isaac-recomp/install/ (installer/source/main.c)."""
+    remove_tree(sd)
+    place(installer, sd / "switch" / INSTALLER_NRO)
+    files = sorted(p for p in payload.iterdir() if p.is_file())
+    for p in files:
+        place(p, sd / "switch" / "isaac-recomp" / "install" / p.name)
+    return len(files) + 1
 
 
 def place(src: Path, dst: Path) -> None:
@@ -432,7 +529,7 @@ def place(src: Path, dst: Path) -> None:
 def make_sd_card(index: Path, bundle: Path, nro: Path, sd: Path) -> int:
     """<sd>/switch/isaac-repentance-ns1-recomp.nro and the files the build lists, as PLAYING.md
     lays them out. Saves are not touched: they do not exist here."""
-    shutil.rmtree(sd, ignore_errors=True)
+    remove_tree(sd)
     place(nro, sd / "switch" / "isaac-repentance-ns1-recomp.nro")
     rows = json.loads(index.read_text())
     guest = sd / "switch" / "isaac-recomp" / "guest"
@@ -445,55 +542,93 @@ def make_sd_card(index: Path, bundle: Path, nro: Path, sd: Path) -> int:
 
 
 def make_port_dist(index: Path, bundle: Path, exe: Path, segs: Path, dist: Path) -> int:
-    """The dArkOS/ArkOS PortMaster folder: <dist>/ports/Isaac Repentance.sh and
-    <dist>/ports/isaac_repentance/ with the binary, its memory image, the game
-    files the build lists (in data/), their manifest and the PortMaster
-    metadata. Copy the contents of <dist> to the root of the card (EASYROMS)."""
-    shutil.rmtree(dist, ignore_errors=True)
-    port = dist / "ports" / "isaac_repentance"
+    """The dArkOS/ArkOS PortMaster folder: <dist>/ports/IsaacRepentance.sh and
+    <dist>/ports/isaac-repentance/ with the binary, its memory image, the game
+    files the build lists and the controller database. Copy the contents of
+    <dist> to the root of the card (EASYROMS)."""
+    remove_tree(dist)
+    port = dist / "ports" / "isaac-repentance"
     port.mkdir(parents=True)
     shutil.copy2(exe, port / "isaac.aarch64")
     shutil.copy2(segs, port / "isaac.segs.bin")
-    launcher = HERE / "darkos" / "Isaac Repentance.sh"
-    shutil.copy2(launcher, dist / "ports" / "Isaac Repentance.sh")
-    (dist / "ports" / "Isaac Repentance.sh").chmod(0o755)
+    shutil.copy2(HERE / "darkos" / "IsaacRepentance.sh", dist / "ports" / "IsaacRepentance.sh")
+    (dist / "ports" / "IsaacRepentance.sh").chmod(0o755)
     shutil.copy2(HERE / "darkos" / "gamecontrollerdb.txt", port / "gamecontrollerdb.txt")
-
     rows = json.loads(index.read_text())
-    manifest = []
     for row in rows:
         src = bundle / row["p"]
         if not src.is_file():
             raise StageFailed("the build lists %s, but it is not in the game's files" % row["p"])
-        dst = port / "data" / row["p"]
-        place(src, dst)
-        manifest.append("%s %d %s" % (sha256_file(dst), dst.stat().st_size, row["p"]))
-    (port / "data.manifest").write_text(
-        "\n".join(manifest) + "\n", encoding="utf-8", newline="\n")
-
-    meta = HERE / "darkos" / "portmaster"
-    for name in ("port.json", "README.md", "gameinfo.xml", "cover.png", "screenshot.png"):
-        if (meta / name).is_file():
-            shutil.copy2(meta / name, port / name)
-
-    lic = port / "licenses"
-    lic.mkdir()
-    shutil.copy2(HERE / "LICENSE", lic / "isaac-switch-native-GPL-3.0.txt")
-    doc = HERE.parent / "sysroot-arm64" / "sysroot" / "usr" / "share" / "doc"
-    for pkg, name in (("libopenal1", "libopenal1-copyright.txt"),
-                      ("libsndio7.0", "libsndio7.0-copyright.txt"),
-                      ("libbsd0", "libbsd0-copyright.txt"),
-                      ("libmd0", "libmd0-copyright.txt")):
-        if (doc / pkg / "copyright").is_file():
-            shutil.copy2(doc / pkg / "copyright", lic / name)
-    (lic / "NOTICE.txt").write_text(
-        "The game and its files are the property of Edmund McMillen, Florian\n"
-        "Himsl and Nicalis, Inc. They are not covered by the licenses here.\n"
-        "Do not redistribute data/, isaac.aarch64 or isaac.segs.bin.\n"
+        place(src, port / "guest" / row["p"])
+    (port / "README.txt").write_text(
+        "The Binding of Isaac: Repentance+ (native recompilation)\n"
         "\n"
-        "The open-source licenses cover the port's own sources and the shipped\n"
-        "libraries (OpenAL Soft, sndio, libbsd, libmd). SDL2, EGL and OpenGL ES\n"
-        "come from the device firmware.\n", encoding="utf-8", newline="\n")
+        "Start it from the Ports menu (IsaacRepentance.sh). Saves are written to\n"
+        "saves/ next to this file. gamecontrollerdb.txt maps the pad; replace it\n"
+        "with a newer one from https://github.com/mdqinc/SDL_GameControllerDB if a\n"
+        "controller is not recognised.\n"
+        "\n"
+        "Exit: Start + Select.\n"
+        "\n"
+        "The launcher raises the CPU/GPU governors and writes diagnostics next to\n"
+        "this file: log.txt (frame times under \"[perf]\"), prof.txt (sampled PCs)\n"
+        "and crash.txt (a crash dump). Send them if the game runs slowly or closes.\n",
+        encoding="utf-8", newline="\n")
+    (dist / "УСТАНОВКА.txt").write_text(
+        "The Binding of Isaac: Repentance+ — нативный порт для AISLPC RG52 Mini (dArkOS)\n"
+        "=============================================================================\n"
+        "\n"
+        "Что это: The Binding of Isaac: Repentance+ v1.9.7.20, пересобранный под\n"
+        "aarch64: SDL2 + OpenGL ES 3.0 (KMSDRM, Mali-G52), OpenAL Soft. Внутренний\n"
+        "кадр 960x540 растягивается с полями в 1280x720.\n"
+        "\n"
+        "Установка\n"
+        "---------\n"
+        "Скопируйте содержимое этой папки в корень карты — туда, где уже лежат\n"
+        "ports/ (на dArkOS это /roms/ports/ или /roms2/ports/ для второй карты).\n"
+        "\n"
+        "  ports/IsaacRepentance.sh            запуск из меню Ports\n"
+        "  ports/isaac-repentance/isaac.aarch64        сам порт\n"
+        "  ports/isaac-repentance/isaac.segs.bin       образ памяти игры\n"
+        "  ports/isaac-repentance/guest/               файлы игры из вашей Steam-копии\n"
+        "  ports/isaac-repentance/gamecontrollerdb.txt база геймпадов SDL\n"
+        "  ports/isaac-repentance/libs.aarch64/        OpenAL Soft и его зависимости\n"
+        "\n"
+        "Папка isaac-repentance должна лежать рядом с IsaacRepentance.sh. Файл .sh\n"
+        "обязан остаться в LF (не редактируйте его в Блокноте).\n"
+        "\n"
+        "Проверка копии: рядом с ports/ лежит SHA256SUMS.txt. На устройстве:\n"
+        "  cd /roms && sha256sum -c SHA256SUMS.txt      (для второй карты: /roms2)\n"
+        "Все строки должны быть OK — так видно, что 1 ГБ скопировался целиком.\n"
+        "\n"
+        "Запуск\n"
+        "------\n"
+        "1. Вставьте карту, загрузите dArkOS.\n"
+        "2. EmulationStation -> Ports -> Isaac Repentance+.\n"
+        "3. Первый запуск идёт дольше обычного (игра строит кэш ресурсов).\n"
+        "4. Выход: Start + Select.\n"
+        "\n"
+        "Управление: оба стика, D-Pad, A/B/X/Y, L1/R1, L2/R2 (аналоговые), Start,\n"
+        "Select. Мёртвая зона 8000. Геймпад читает сам порт (SDL_GameController),\n"
+        "gptokeyb на время игры останавливается — иначе он забирает устройство.\n"
+        "\n"
+        "Если геймпад не определился, положите свежий gamecontrollerdb.txt из\n"
+        "https://github.com/mdqinc/SDL_GameControllerDB рядом с бинарником.\n"
+        "\n"
+        "Сохранения и логи\n"
+        "-----------------\n"
+        "Сохранения: ports/isaac-repentance/saves/ — они остаются внутри порта,\n"
+        "карту можно переносить между устройствами. Лог: isaac-repentance/log.txt,\n"
+        "дамп падения: crash.txt, профиль производительности: prof.txt.\n"
+        "\n"
+        "Версия игры\n"
+        "-----------\n"
+        "Нужна именно v1.9.7.20 (Steam build 26934614, PE SHA-256 b29ce1c1…79ace):\n"
+        "адреса и хуки привязаны к этому исполняемому файлу. Файлы guest/ уже взяты\n"
+        "из вашей копии, отдельно игра не нужна.\n"
+        "\n"
+        "Подробности: DARKOS-RG52MINI.md в репозитории isaac-switch-native.\n",
+        encoding="utf-8", newline="\n")
     return len(rows)
 
 
@@ -508,11 +643,14 @@ def main(argv=None) -> int:
                     help="the prepared upstream checkout, copied into <work> at the first run")
     ap.add_argument("--steam", action="store_true",
                     help="include the Steam sign-in and Cloud sync (an unofficial client: read STEAM-CLOUD.md first)")
+    ap.add_argument("--format", choices=("nsp", "nro"), default="nsp",
+                    help="nsp: an installer and the game as a title for the HOME menu (default); "
+                         "nro: the homebrew NRO with the game's files on the SD card")
     ap.add_argument("--profile", default="switch", choices=("switch", "darkos"),
                     help="switch: the NRO; darkos: the aarch64 PortMaster binary (SDL2/GLES3)")
     ap.add_argument("--check-only", action="store_true", help="run the checks and stop")
-    ap.add_argument("--threads", type=int, help="Ghidra threads (default: up to 8)")
-    ap.add_argument("--jobs", type=int, help="compile jobs (default: all CPUs but one)")
+    ap.add_argument("--threads", type=int, help=argparse.SUPPRESS)   # Ghidra's, before version 2: ignored
+    ap.add_argument("--jobs", type=int, help="parallel jobs (default: all CPUs but one, as memory allows)")
     ap.add_argument("--progress", choices=("text", "json"), default="text",
                     help="json: one JSON object per line on stdout, for the builder program")
     ap.add_argument("--export", type=Path,
@@ -524,9 +662,9 @@ def main(argv=None) -> int:
         if not json_mode:
             print(text, flush=True)
 
-    expected = UPSTREAM_INFO["game_pe_sha256"]
     tell("Checking your files (this reads the executable once)...")
-    problems = check_exe(args.exe, expected) + check_game(args.game)
+    problems, args.version = identify_exe(args.exe)
+    problems += check_game(args.game)
     started_before = (args.work / "upstream" / "output").is_dir()
     problems += check_work(args.work, MIN_FREE_DISK // 2 if started_before else MIN_FREE_DISK, memory_limit())
     if args.export and not problems:
@@ -538,20 +676,23 @@ def main(argv=None) -> int:
         for p in problems:
             print("  - " + p, file=sys.stderr)
         return 2
-    tell("Executable, game folder, disk and memory are fine.")
+    tell("Game v%s; executable, game folder, disk and memory are fine." % args.version.name)
     if json_mode:
-        emit_json(sys.stdout, "checked", resumed=started_before)
+        emit_json(sys.stdout, "checked", resumed=started_before, version=args.version.name)
     if args.check_only:
         return 0
 
     # Tools that want a home or a cache of their own, whichever user this runs as.
     (args.work / ".home").mkdir(exist_ok=True)
     os.environ["HOME"] = str(args.work / ".home")
-    os.environ["EM_CACHE"] = str(args.work / ".cache" / "emscripten")
+    os.environ["PYTHONHASHSEED"] = "0"
 
     up, out = args.work / "upstream", args.work / "out"
     options = ("steam" if args.steam else "no-steam") + "-" + args.profile
-    runner = Runner(args.work, expected.lower(), options, json_mode=json_mode)
+    patches = hashlib.sha256(b"".join(f.read_bytes() for f in sorted((HERE / "upstream-patches").glob("*.patch"))))
+    runner = Runner(args.work, "%s %s %s" % (args.version.pe_sha256, args.version.fingerprint(),
+                                             patches.hexdigest()[:16]), options,
+                    json_mode=json_mode, fmt=args.format)
     started = time.monotonic()
     signal.signal(signal.SIGTERM, on_sigterm)
     try:
@@ -588,11 +729,14 @@ def main(argv=None) -> int:
     took = time.monotonic() - started
     digest = sha256_file(nro)
     if json_mode:
-        emit_json(sys.stdout, "done", seconds=round(took, 1), nro_sha256=digest, sd_card=str(sd))
+        emit_json(sys.stdout, "done", seconds=round(took, 1), nro_sha256=digest, sd_card=str(sd), format=args.format)
         return 0
     print("\nDone in %s." % duration(took))
     print("Binary sha256: %s" % digest)
     print("Copy the contents of %s to the root of your SD card." % sd)
+    if args.profile == "switch" and args.format == "nsp":
+        print("On the console, open %s from the homebrew menu and press A: the game is" % INSTALLER_NRO)
+        print("installed on the HOME menu (Atmosphère with sigpatches). Mods go in sdmc:/switch/isaac-recomp/mods/.")
     if args.profile == "switch":
         print("The NRO contains the game's executable image: it is for you alone, do not share it.")
     return 0
