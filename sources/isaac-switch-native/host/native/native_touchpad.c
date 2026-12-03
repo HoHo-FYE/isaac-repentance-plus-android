@@ -3,9 +3,9 @@
  * The game polls XInput through isaac_native_pad_state; on a phone there is
  * no pad, so this feeds the same state from touch: a dynamic stick on the
  * left (move / menu), an A/B/X/Y diamond on the right (in game the face
- * buttons are the four shoot directions, in menus A/B confirm/cancel), L1/R1
- * on the top corners and Start at the top centre. A translucent overlay
- * drawn after the frame blit shows the zones.
+ * buttons are the four shoot directions, in menus A/B confirm/cancel), LB/RB
+ * and LT/RT stacked on the top corners, Menu (-) and View (+) at the top
+ * centre. A translucent overlay drawn after the frame blit shows the zones.
  *
  * Events arrive on the game thread (pump_events -> isaac_touchpad_event);
  * isaac_native_pad_state reads on the same thread. The overlay runs on the
@@ -36,10 +36,15 @@ int isaac_touchpad_enabled(void) {
  * Zones live in normalized window coords (finger events give 0..1); shapes
  * are sized from the drawable in pixels so they stay circular. */
 
-enum { Z_NONE = -1, Z_STICK = 0, Z_A, Z_B, Z_X, Z_Y, Z_L, Z_R, Z_START };
+/* Z_NONE = 0 so a zero-initialised slot is empty (a static array starts
+ * all-zero; the old -1 sentinel made every slot a ghost stick and the first
+ * MAX_FINGERS taps were eaten as duplicate-downs). */
+enum { Z_NONE = 0, Z_STICK, Z_A, Z_B, Z_X, Z_Y, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
 
-/* XInput word bits the game reads (native_window_sdl.c's pad_state). */
-#define BIT_START 0x0010u
+/* XInput word bits the game reads (native_window_sdl.c's pad_state).
+ * LT/RT have no word bit: they are the analog trigger bytes (out[6]/out[7]). */
+#define BIT_MENU  0x0010u
+#define BIT_VIEW  0x0020u
 #define BIT_L1    0x0100u
 #define BIT_R1    0x0200u
 #define BIT_A     0x1000u
@@ -57,6 +62,7 @@ static struct {
 
 static _Atomic uint16_t g_buttons;
 static _Atomic int16_t g_axis0, g_axis1;
+static _Atomic uint8_t g_lt, g_rt;
 static int g_seen_touch;
 
 /* Pixel geometry, refreshed each draw (int writes are atomic on arm64). */
@@ -76,19 +82,23 @@ static void zone_center(int zone, float *cx, float *cy, float *r) {
     case Z_X:     *cx = px(0.82f) - m * 0.135f; *cy = py(0.66f);          break;
     case Z_B:     *cx = px(0.82f) + m * 0.135f; *cy = py(0.66f);          break;
     case Z_A:     *cx = px(0.82f);          *cy = py(0.66f) + m * 0.135f; break;
-    case Z_L:     *cx = px(0.08f);          *cy = py(0.10f);              break;
-    case Z_R:     *cx = px(0.92f);          *cy = py(0.10f);              break;
-    case Z_START: *cx = px(0.50f);          *cy = py(0.07f);              break;
+    case Z_LB:    *cx = px(0.08f);          *cy = py(0.10f);              break;
+    case Z_RB:    *cx = px(0.92f);          *cy = py(0.10f);              break;
+    case Z_LT:    *cx = px(0.08f);          *cy = py(0.245f);             break;
+    case Z_RT:    *cx = px(0.92f);          *cy = py(0.245f);             break;
+    case Z_MENU:  *cx = px(0.445f);         *cy = py(0.07f);              break;
+    case Z_VIEW:  *cx = px(0.555f);         *cy = py(0.07f);              break;
     default:      *cx = px(0.18f);          *cy = py(0.66f);              break; /* stick home */
     }
     *r = (zone == Z_STICK) ? m * 0.17f
-       : (zone == Z_START) ? m * 0.055f
-       : (zone == Z_L || zone == Z_R) ? m * 0.085f : m * 0.075f;
+       : (zone == Z_MENU || zone == Z_VIEW) ? m * 0.055f
+       : (zone == Z_LB || zone == Z_RB || zone == Z_LT || zone == Z_RT) ? m * 0.085f
+       : m * 0.075f;
 }
 
 static int hit_zone(float nx, float ny) {
     float x = px(nx), y = py(ny), m = unit();
-    static const int order[] = { Z_Y, Z_X, Z_B, Z_A, Z_L, Z_R, Z_START };
+    static const int order[] = { Z_Y, Z_X, Z_B, Z_A, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
     for (unsigned i = 0; i < sizeof order / sizeof order[0]; ++i) {
         float cx, cy, r;
         zone_center(order[i], &cx, &cy, &r);
@@ -105,7 +115,7 @@ static int hit_zone(float nx, float ny) {
 
 static void publish(void) {
     uint16_t w = 0;
-    int sx = 0, sy = 0;
+    int sx = 0, sy = 0, lt = 0, rt = 0;
     for (int i = 0; i < MAX_FINGERS; ++i) {
         if (g_f[i].zone == Z_NONE) continue;
         switch (g_f[i].zone) {
@@ -113,9 +123,12 @@ static void publish(void) {
         case Z_B: w |= BIT_B; break;
         case Z_X: w |= BIT_X; break;
         case Z_Y: w |= BIT_Y; break;
-        case Z_L: w |= BIT_L1; break;
-        case Z_R: w |= BIT_R1; break;
-        case Z_START: w |= BIT_START; break;
+        case Z_LB: w |= BIT_L1; break;
+        case Z_RB: w |= BIT_R1; break;
+        case Z_MENU: w |= BIT_MENU; break;
+        case Z_VIEW: w |= BIT_VIEW; break;
+        case Z_LT: lt = 1; break;
+        case Z_RT: rt = 1; break;
         case Z_STICK: {
             float r;
             float cx, cy;
@@ -147,15 +160,19 @@ static void publish(void) {
     atomic_store(&g_buttons, w);
     atomic_store(&g_axis0, (int16_t)sx);
     atomic_store(&g_axis1, (int16_t)sy);
+    atomic_store(&g_lt, lt ? 255 : 0);
+    atomic_store(&g_rt, rt ? 255 : 0);
 }
 
-int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4]) {
+int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4], uint8_t triggers[2]) {
     if (!isaac_touchpad_enabled()) return 0;
     *buttons = atomic_load(&g_buttons);
     axes[0] = atomic_load(&g_axis0);
     axes[1] = atomic_load(&g_axis1);
     axes[2] = 0;
     axes[3] = 0;
+    triggers[0] = atomic_load(&g_lt);
+    triggers[1] = atomic_load(&g_rt);
     return 1;
 }
 
@@ -265,6 +282,8 @@ static const unsigned char *glyph5x7(char c) {
     static const unsigned char S[5] = {0x26, 0x49, 0x49, 0x49, 0x30};
     static const unsigned char T[5] = {0x01, 0x01, 0x7F, 0x01, 0x01};
     static const unsigned char D1[5] = {0x00, 0x42, 0x7F, 0x40, 0x00};
+    static const unsigned char MINUS[5] = {0x00, 0x08, 0x08, 0x08, 0x00};
+    static const unsigned char PLUS[5] = {0x08, 0x08, 0x7F, 0x08, 0x08};
     switch (c) {
     case 'A': return A;
     case 'B': return B;
@@ -275,6 +294,8 @@ static const unsigned char *glyph5x7(char c) {
     case 'S': return S;
     case 'T': return T;
     case '1': return D1;
+    case '-': return MINUS;
+    case '+': return PLUS;
     default:  return NULL;
     }
 }
@@ -393,16 +414,24 @@ void isaac_touchpad_draw(int dw, int dh) {
     g_dh = dh;
 
     static float buf[16384];
-    int counts[10], first[10], nfan = 0, k = 0;
+    int counts[24], first[24], nfan = 0, k = 0;
     uint16_t buttons = atomic_load(&g_buttons);
-    static const int zones[] = { Z_A, Z_B, Z_X, Z_Y, Z_L, Z_R, Z_START };
-    static const uint16_t bits[] = { BIT_A, BIT_B, BIT_X, BIT_Y, BIT_L1, BIT_R1, BIT_START };
-    static const char *names[] = { "A", "B", "X", "Y", "L1", "R1", "START" };
+    uint8_t lt = atomic_load(&g_lt), rt = atomic_load(&g_rt);
+    static const int zones[] = { Z_A, Z_B, Z_X, Z_Y, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
+    static const uint16_t bits[] = { BIT_A, BIT_B, BIT_X, BIT_Y, BIT_L1, BIT_R1, 0, 0, BIT_MENU, BIT_VIEW };
+    static const char *names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "-", "+" };
 
     for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
         float cx, cy, r;
         zone_center(zones[i], &cx, &cy, &r);
-        int on = (buttons & bits[i]) != 0;
+        int on = zones[i] == Z_LT ? lt != 0
+               : zones[i] == Z_RT ? rt != 0
+               : (buttons & bits[i]) != 0;
+        /* A dark rim under the fill: the disc reads on light scenes too
+         * (the intro's white paper swallowed the plain white disc). */
+        first[nfan] = k / 6;
+        k += fan(&buf[k], cx, cy, r * 1.12f, 0.0f, 0.0f, 0.0f, 0.25f, 22);
+        counts[nfan++] = 24;
         first[nfan] = k / 6;
         k += fan(&buf[k], cx, cy, r, on ? 0.55f : 1.0f, 1.0f, on ? 0.55f : 1.0f,
                  on ? 0.55f : 0.28f, 22);
@@ -439,9 +468,10 @@ void isaac_touchpad_draw(int dw, int dh) {
     for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
         float cx, cy, r;
         zone_center(zones[i], &cx, &cy, &r);
-        int scale = zones[i] == Z_START ? (int)(r * 0.065f)
-                 : zones[i] == Z_L || zones[i] == Z_R ? (int)(r * 0.11f)
-                 : (int)(r * 0.16f);
+        int len = (int)strlen(names[i]);
+        int scale = len <= 1 ? (int)(r * 0.16f)
+                 : len == 2 ? (int)(r * 0.11f)
+                 : (int)(r * 0.065f);
         if (scale < 2) scale = 2;
         k += label(&buf[k], cx, cy, scale, names[i], 0.0f, 0.0f, 0.0f, 0.85f);
     }

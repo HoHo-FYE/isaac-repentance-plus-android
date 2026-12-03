@@ -282,7 +282,8 @@ static uint8_t trigger(Sint16 value) {
 int isaac_native_pad_state(int slot, uint8_t *out) {
     uint16_t tw = 0;
     int16_t tax[4] = { 0, 0, 0, 0 };
-    int touch = isaac_touchpad_get(&tw, tax);
+    uint8_t ttrig[2] = { 0, 0 };
+    int touch = isaac_touchpad_get(&tw, tax, ttrig);
     if (slot != 0 || (!g_pad && !g_js && !touch)) return 0;
     uint16_t w = 0;
     if (g_pad) {
@@ -354,6 +355,10 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
         int rt = SDL_JoystickNumAxes(g_js) > 5 ? SDL_JoystickGetAxis(g_js, 5) : -32768;
         out[6] = trigger((Sint16)lt);
         out[7] = trigger((Sint16)rt);
+    }
+    if (touch) {                    /* the overlay's LT/RT press alongside */
+        if (ttrig[0] > out[6]) out[6] = ttrig[0];
+        if (ttrig[1] > out[7]) out[7] = ttrig[1];
     }
     memcpy(out + 8, s, 8);
 
