@@ -4,7 +4,7 @@
  * no pad, so this feeds the same state from touch: a dynamic stick on the
  * left (move / menu), an A/B/X/Y diamond on the right (in game the face
  * buttons are the four shoot directions, in menus A/B confirm/cancel), LB/RB
- * and LT/RT stacked on the top corners, Menu (-) and View (+) at the top
+ * and LT/RT stacked on the top corners, Menu (+) and View (-) at the top
  * centre. A translucent overlay drawn after the frame blit shows the zones.
  *
  * Events arrive on the game thread (pump_events -> isaac_touchpad_event);
@@ -86,8 +86,8 @@ static void zone_center(int zone, float *cx, float *cy, float *r) {
     case Z_RB:    *cx = px(0.92f);          *cy = py(0.10f);              break;
     case Z_LT:    *cx = px(0.08f);          *cy = py(0.245f);             break;
     case Z_RT:    *cx = px(0.92f);          *cy = py(0.245f);             break;
-    case Z_MENU:  *cx = px(0.445f);         *cy = py(0.07f);              break;
-    case Z_VIEW:  *cx = px(0.555f);         *cy = py(0.07f);              break;
+    case Z_MENU:  *cx = px(0.555f);         *cy = py(0.07f);              break;
+    case Z_VIEW:  *cx = px(0.445f);         *cy = py(0.07f);              break;
     default:      *cx = px(0.18f);          *cy = py(0.66f);              break; /* stick home */
     }
     *r = (zone == Z_STICK) ? m * 0.17f
@@ -419,7 +419,7 @@ void isaac_touchpad_draw(int dw, int dh) {
     uint8_t lt = atomic_load(&g_lt), rt = atomic_load(&g_rt);
     static const int zones[] = { Z_A, Z_B, Z_X, Z_Y, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
     static const uint16_t bits[] = { BIT_A, BIT_B, BIT_X, BIT_Y, BIT_L1, BIT_R1, 0, 0, BIT_MENU, BIT_VIEW };
-    static const char *names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "-", "+" };
+    static const char *names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "+", "-" };
 
     for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
         float cx, cy, r;

@@ -4,7 +4,7 @@
  * no pad, so this feeds the same state from touch: a dynamic stick on the
  * left (move / menu), an A/B/X/Y diamond on the right (the face buttons are
  * the game's four shoot directions), LB/RB and LT/RT stacked on the top
- * corners, Menu (-) and View (+) at the top centre. A translucent overlay
+ * corners, Menu (+) and View (-) at the top centre. A translucent overlay
  * drawn after the frame blit shows the zones (native_window_sdl.c's
  * present()).
  *
