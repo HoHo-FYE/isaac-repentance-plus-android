@@ -1,15 +1,17 @@
 --- a/scripts/recomp/host/src/host_shims_win.c
 +++ b/scripts/recomp/host/src/host_shims_win.c
-@@ -47,6 +47,64 @@
+@@ -47,6 +47,79 @@
      return -1;
  }
  
 +#ifdef ISAAC_NATIVE
 +/* Native: the game's window (GLFW's "GLFW30" class) is the drawing surface,
-+ * which has no frame and a fixed size (native_gl.c's SURFACE_W/H). The
-+ * engine takes its point scale from the window's client size (0x969f40:
-+ * floor(min(h/240, w/400)), 480x270 points at 960x540), so the size it is
-+ * given decides how much of the room fits on screen.
++ * which has no frame and a fixed size (native_gl.c's surface, both reading
++ * ISAAC_NATIVE_SURFACE=<w>x<h>). The engine takes its point scale from the
++ * window's client size (0x969f40: floor(min(h/240, w/400)), 480x270 points
++ * at 960x540), so the size it is given decides how much of the room fits on
++ * screen: a wider surface keeps the 270 rows and adds columns, the PC's
++ * widescreen view (1174x540: 587x270 points on a 21:9 phone).
 + *
 + * Windowed, that is always the surface. Full screen (Options -> Fullscreen,
 + * or Fullscreen=1 in options.ini) GLFW sizes the window to the monitor, the
@@ -17,28 +19,40 @@
 + * smaller window instead, which the engine fills with fewer points: the
 + * zoomed view of the console releases (852x480: 426x240 points). Below
 + * 480 rows or 800 columns the scale drops to 1 and the view zooms out, so
-+ * the size is clamped. Unset, full screen keeps the surface's size. */
++ * the size is clamped to the surface. Unset, full screen keeps the surface's
++ * size. */
 +#define NATIVE_SURFACE_W 960
 +#define NATIVE_SURFACE_H 540
-+static int g_fs_w, g_fs_h, g_fs_read;
++static int g_surf_w = NATIVE_SURFACE_W, g_surf_h = NATIVE_SURFACE_H;
++static int g_fs_w, g_fs_h;
 +static int win_is_game(const char *cls) {
 +    return cls && strncmp(cls, "GLFW3", 5) == 0 && !strstr(cls, "Helper");
 +}
-+static void native_window_size(uint32_t *w, uint32_t *h) {
-+    if (!g_fs_read) {
-+        g_fs_read = 1;
-+        const char *e = getenv("ISAAC_NATIVE_FULLSCREEN_VIEW");
-+        int fw = 0, fh = 0;
-+        if (e && sscanf(e, "%dx%d", &fw, &fh) == 2) {
-+            if (fw > NATIVE_SURFACE_W) fw = NATIVE_SURFACE_W;
-+            if (fh > NATIVE_SURFACE_H) fh = NATIVE_SURFACE_H;
-+            if (fw < 800) fw = 800;
-+            if (fh < 480) fh = 480;
-+            g_fs_w = fw;
-+            g_fs_h = fh;
-+            isaac_log("[isaac][ui] full screen is a %dx%d window", fw, fh);
-+        }
++static void native_surface_init(void) {
++    static int done;
++    if (done) return;
++    done = 1;
++    const char *s = getenv("ISAAC_NATIVE_SURFACE");
++    int sw = 0, sh = 0;
++    if (s && sscanf(s, "%dx%d", &sw, &sh) == 2 && sw >= 800 && sh >= 480) {
++        g_surf_w = sw;
++        g_surf_h = sh;
++        isaac_log("[isaac][ui] surface is %dx%d", sw, sh);
 +    }
++    const char *e = getenv("ISAAC_NATIVE_FULLSCREEN_VIEW");
++    int fw = 0, fh = 0;
++    if (e && sscanf(e, "%dx%d", &fw, &fh) == 2) {
++        if (fw > g_surf_w) fw = g_surf_w;
++        if (fh > g_surf_h) fh = g_surf_h;
++        if (fw < 800) fw = 800;
++        if (fh < 480) fh = 480;
++        g_fs_w = fw;
++        g_fs_h = fh;
++        isaac_log("[isaac][ui] full screen is a %dx%d window", fw, fh);
++    }
++}
++static void native_window_size(uint32_t *w, uint32_t *h) {
++    native_surface_init();
 +    /* The engine's borderless full screen asks for one column more than
 +     * the display (1281x720), so a size that covers it counts. */
 +    if (*w >= DISPLAY_W && *h >= DISPLAY_H && g_fs_w) {
@@ -46,14 +60,15 @@
 +        *h = (uint32_t)g_fs_h;
 +        return;
 +    }
-+    *w = NATIVE_SURFACE_W;
-+    *h = NATIVE_SURFACE_H;
++    *w = (uint32_t)g_surf_w;
++    *h = (uint32_t)g_surf_h;
 +}
 +/* The game window's client size: what the engine draws into, from the
 + * bottom-left corner of the surface. */
 +void isaac_native_view_size(int *w, int *h) {
-+    *w = NATIVE_SURFACE_W;
-+    *h = NATIVE_SURFACE_H;
++    native_surface_init();
++    *w = g_surf_w;
++    *h = g_surf_h;
 +    for (int i = 0; i < g_win_n; ++i)
 +        if (g_win[i].cls >= 0 && win_is_game(g_wc[g_win[i].cls].name)) {
 +            *w = (int)g_win[i].w;
@@ -65,7 +80,7 @@
  /* Resolve a WNDCLASS/WNDCLASSEX class-name argument: a MAKEINTRESOURCE atom
   * (high word 0) or a guest pointer to a (wide or ansi) string. */
  static const char *win_class_of(uint32_t name_va, int wide, char *buf,
-@@ -114,6 +172,9 @@
+@@ -114,6 +187,9 @@
      g_win[g_win_n].cls = -1;
      for (int i = 0; i < g_wc_n; ++i)
          if (strcmp(g_wc[i].name, c) == 0) { g_win[g_win_n].cls = i; break; }
@@ -75,7 +90,7 @@
      ++g_win_n;
      isaac_log("[isaac][ui] CreateWindowEx%c class=\"%s\" title=\"%s\" "
                "style=0x%08x %ux%u -> hwnd 0x%08x",
-@@ -348,7 +409,22 @@
+@@ -348,7 +424,22 @@
      cpu->EAX = 1;
  }
  void imp_user32__SetWindowPos(CpuState *restrict cpu) {
@@ -99,7 +114,7 @@
      cpu->EAX = 1;
  }
  void imp_user32__GetWindowLongA(CpuState *restrict cpu) {
-@@ -373,7 +449,16 @@
+@@ -373,7 +464,16 @@
      if (isaac_is_guest_va(r)) {
          int32_t l = (int32_t)isaac_r32(r + 0), t = (int32_t)isaac_r32(r + 4);
          int32_t rr = (int32_t)isaac_r32(r + 8), b = (int32_t)isaac_r32(r + 12);

@@ -29,6 +29,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "native_touchpad.h"
+
 void isaac_input_key(uint32_t vk, uint32_t scancode, int extended, int down);
 void isaac_native_request_quit(void);
 uint32_t isaac_native_game_tick(void);
@@ -45,7 +47,8 @@ static SDL_JoystickID g_js_id = -1;
 static int g_draw_w, g_draw_h;
 static int g_quit_seen;
 
-/* The game's surface: the size native_gl.c asks for (SURFACE_W/H, 960x540). */
+/* The game's surface: the size native_gl.c asks for (ISAAC_NATIVE_SURFACE,
+ * 960x540 by default; wider on a wider screen). */
 static GLuint g_fbo, g_fbo_tex, g_fbo_depth;
 static int g_fw, g_fh;
 static int g_fbo_ok;
@@ -146,6 +149,15 @@ static void js_open(int device_index) {
         fprintf(stderr, "[native][sdl] joystick %d: %s\n", device_index, SDL_GetError());
         return;
     }
+    if (SDL_JoystickNumButtons(g_js) == 0) {
+        fprintf(stderr, "[native][sdl] joystick %d skipped: \"%s\" has no buttons "
+                        "(%d axes, %d hats) -- a sensor, not a pad\n",
+                device_index, SDL_JoystickName(g_js),
+                SDL_JoystickNumAxes(g_js), SDL_JoystickNumHats(g_js));
+        SDL_JoystickClose(g_js);
+        g_js = NULL;
+        return;
+    }
     g_js_id = SDL_JoystickInstanceID(g_js);
     fprintf(stderr, "[native][sdl] joystick (no mapping, raw): \"%s\", %d buttons, "
                     "%d axes, %d hats\n", SDL_JoystickName(g_js),
@@ -160,12 +172,15 @@ static int js_button(uint16_t pad_bit, int raw_index) {
 
 static void pad_scan(void) {
     if (g_pad || g_js) return;
-    int first = -1;
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
         if (SDL_IsGameController(i)) { pad_open(i); return; }
-        if (first < 0) first = i;
     }
-    if (first >= 0) js_open(first);
+    /* No mapping anywhere: take the first raw joystick that survives
+     * js_open()'s sensor filter (a rejected one leaves g_js NULL). */
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        js_open(i);
+        if (g_js) return;
+    }
 }
 
 static int pad_start(void) {
@@ -203,10 +218,27 @@ static void pump_events(void) {
             isaac_native_request_quit();
             break;
         case SDL_KEYDOWN:
-            if (!e.key.repeat) key_event(e.key.keysym.scancode, 1);
+            if (!e.key.repeat) {
+                static int kdbg;
+                if (kdbg++ < 60)
+                    fprintf(stderr, "[native][sdl] key down scancode=%d\n", (int)e.key.keysym.scancode);
+                key_event(e.key.keysym.scancode, 1);
+            }
             break;
         case SDL_KEYUP:
             key_event(e.key.keysym.scancode, 0);
+            break;
+        case SDL_FINGERDOWN:
+        case SDL_FINGERUP:
+        case SDL_FINGERMOTION:
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+        case SDL_MOUSEMOTION:
+        case SDL_WINDOWEVENT:
+        case SDL_APP_WILLENTERBACKGROUND:
+        case SDL_APP_DIDENTERBACKGROUND:
+        case SDL_APP_TERMINATING:
+            isaac_touchpad_event(&e);
             break;
         case SDL_CONTROLLERDEVICEADDED:
             pad_open(e.cdevice.which);
@@ -248,7 +280,10 @@ static uint8_t trigger(Sint16 value) {
 }
 
 int isaac_native_pad_state(int slot, uint8_t *out) {
-    if (slot != 0 || (!g_pad && !g_js)) return 0;
+    uint16_t tw = 0;
+    int16_t tax[4] = { 0, 0, 0, 0 };
+    int touch = isaac_touchpad_get(&tw, tax);
+    if (slot != 0 || (!g_pad && !g_js && !touch)) return 0;
     uint16_t w = 0;
     if (g_pad) {
         if (SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_DPAD_UP)) w |= 0x0001;
@@ -290,11 +325,22 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
         s[1] = axis(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_LEFTY), 1);
         s[2] = axis(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_RIGHTX), 0);
         s[3] = axis(SDL_GameControllerGetAxis(g_pad, SDL_CONTROLLER_AXIS_RIGHTY), 1);
-    } else {
+    } else if (g_js) {
         s[0] = axis(SDL_JoystickGetAxis(g_js, 0), 0);
         s[1] = axis(SDL_JoystickGetAxis(g_js, 1), 1);
         s[2] = axis(SDL_JoystickGetAxis(g_js, 2), 0);
         s[3] = axis(SDL_JoystickGetAxis(g_js, 3), 1);
+    } else {
+        s[0] = s[1] = s[2] = s[3] = 0;
+    }
+    /* The touch overlay merges in: its buttons press alongside the pad's and
+     * its left stick wins whenever a thumb is on it. */
+    if (touch) {
+        w |= tw;
+        if (tax[0] || tax[1]) {
+            s[0] = axis(tax[0], 0);
+            s[1] = axis(tax[1], 0);
+        }
     }
     ++packet;
     memset(out, 0, 16);
@@ -749,7 +795,15 @@ static void probe_fbo(void) {
     ++n;
     if (n != 40u && n != 120u && n != 300u) return;
     if (!g_fbo_ok) return;
-    static unsigned char buf[960 * 540 * 4];
+    static unsigned char *buf;
+    static size_t buf_cap;
+    size_t need = (size_t)g_fw * (size_t)g_fh * 4;
+    if (need > buf_cap) {
+        free(buf);
+        buf = malloc(need);
+        if (!buf) { buf_cap = 0; return; }
+        buf_cap = need;
+    }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, g_fbo);
     glReadPixels(0, 0, g_fw, g_fh, GL_RGBA, GL_UNSIGNED_BYTE, buf);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -822,6 +876,7 @@ static void present(void) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glBlitFramebuffer(0, 0, g_fw, g_fh, x, y, x + vw, y + vh,
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        isaac_touchpad_draw(dw, dh);
     }
     g_ph[2] = (double)(mono_ns() - t0) / 1e6;          /* clear + probe + blit */
     uint64_t t1 = mono_ns();

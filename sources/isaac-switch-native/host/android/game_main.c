@@ -23,12 +23,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "IsaacPort", __VA_ARGS__)
 
 int isaac_native_main(int argc, char **argv);
 
-static char segs[1024], guest[1024], saves[1024], shots[1024], pad[1024], crash[1024];
+static char segs[1024], guest[1024], saves[1024], shots[1024], pad[1024], crash[1024], logfile[1024];
 
 int SDL_main(int argc, char *argv[]) {
     if (argc < 2 || !argv[1] || !*argv[1]) {
@@ -42,8 +43,18 @@ int SDL_main(int argc, char *argv[]) {
     snprintf(shots, sizeof shots, "%s/shots", base);
     snprintf(pad, sizeof pad, "%s/gamecontrollerdb.txt", base);
     snprintf(crash, sizeof crash, "%s/crash.txt", base);
+    snprintf(logfile, sizeof logfile, "%s/log.txt", base);
     mkdir(saves, 0755);
     mkdir(shots, 0755);
+
+    /* The [native] diagnostics go to stdout/stderr, which Android discards.
+     * Teed into <files>/log.txt like the dArkOS launcher does. */
+    FILE *log = fopen(logfile, "w");
+    if (log) {
+        setvbuf(log, NULL, _IOLBF, 0);
+        dup2(fileno(log), 1);
+        dup2(fileno(log), 2);
+    }
 
     /* The IsaacRepentance.sh env block, in setenv form. ISAAC_NATIVE_WINDOW=1
      * makes native_gl.c create the SDL2 window and switches the host clock to
@@ -55,6 +66,30 @@ int SDL_main(int argc, char *argv[]) {
     setenv("ISAAC_NATIVE_SHOT_DIR", shots, 1);
     setenv("ISAAC_CRASH_LOG", crash, 1);
     setenv("ISAAC_LOG_TIME", "1", 1);
+    /* Phones have no pad: the on-screen overlay feeds the XInput state
+     * (native_touchpad.c). Set to 0 to hide it when a real pad is attached. */
+    setenv("ISAAC_TOUCHPAD", "1", 0);
+
+    /* The game's surface follows the screen, asked of the display here (no
+     * Java metrics, no per-device constant): 540 rows keep the PC view's 270
+     * points at scale 2, the columns take the screen's aspect. The same
+     * variable sizes the FBO (native_gl.c) and the engine's window (patch
+     * 0008), so the blit fills the screen. 960x540 (16:9) is the fallback. */
+    int sw = 960, sh = 540;
+    SDL_DisplayMode mode;
+    memset(&mode, 0, sizeof mode);
+    if (SDL_Init(SDL_INIT_VIDEO) == 0 && SDL_GetCurrentDisplayMode(0, &mode) == 0 &&
+        mode.w > 0 && mode.h > 0) {
+        int aw = mode.w > mode.h ? mode.w : mode.h;
+        int ah = mode.w > mode.h ? mode.h : mode.w;
+        sw = (int)(((long long)aw * 540 + ah / 2) / ah) & ~1;
+        if (sw < 960) sw = 960;
+        if (sw > 1440) sw = 1440;
+    }
+    char surface[32];
+    snprintf(surface, sizeof surface, "%dx%d", sw, sh);
+    setenv("ISAAC_NATIVE_SURFACE", surface, 1);
+    LOGI("game: screen %dx%d -> surface %s", mode.w, mode.h, surface);
 
     char *gargv[] = { "isaac", segs, guest, "main", NULL };
     LOGI("game: segs=%s", segs);

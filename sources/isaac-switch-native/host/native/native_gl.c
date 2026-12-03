@@ -22,8 +22,25 @@
 #include <string.h>
 #include <time.h>
 
-#define SURFACE_W 960
-#define SURFACE_H 540
+/* The game's surface: 960x540 (point scale 2, 480x270 points) unless
+ * ISAAC_NATIVE_SURFACE=<w>x<h> says otherwise -- the same variable
+ * host_shims_win.c reads, so the engine's window and this surface agree.
+ * A surface wider than 16:9 keeps the 270 rows and adds columns: the PC's
+ * widescreen view (1174x540: 587x270 points on a 21:9 phone). */
+#define SURFACE_DEFAULT_W 960
+#define SURFACE_DEFAULT_H 540
+static int g_surf_w = SURFACE_DEFAULT_W, g_surf_h = SURFACE_DEFAULT_H;
+static void surface_dims(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    const char *s = getenv("ISAAC_NATIVE_SURFACE");
+    int w = 0, h = 0;
+    if (s && sscanf(s, "%dx%d", &w, &h) == 2 && w >= 800 && h >= 480) {
+        g_surf_w = w;
+        g_surf_h = h;
+    }
+}
 
 static EGLDisplay g_dpy = EGL_NO_DISPLAY;
 static EGLSurface g_surf = EGL_NO_SURFACE;
@@ -430,17 +447,18 @@ void isaac_native_perf_begin(void) __attribute__((weak));
 int isaac_native_gl_ready(void) {
     if (g_state) return g_state > 0;
     g_state = -1;
+    surface_dims();
 #ifndef __SWITCH__
     const char *win = getenv("ISAAC_NATIVE_WINDOW");
     if (win && *win == '1') {
-        if (!isaac_native_window_open(SURFACE_W, SURFACE_H)) {
+        if (!isaac_native_window_open(g_surf_w, g_surf_h)) {
             fprintf(stderr, "[native][gl] GLFW window failed\n");
             return 0;
         }
         g_window = g_state = 1;
         fprintf(stderr, "[native][gl] %s | %s | %s, window %dx%d\n",
                 (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
-                (const char *)glGetString(GL_VERSION), SURFACE_W, SURFACE_H);
+                (const char *)glGetString(GL_VERSION), g_surf_w, g_surf_h);
         return 1;
     }
 #endif
@@ -459,6 +477,7 @@ int isaac_native_gl_ready(void) {
 }
 
 static int open_context(void) {
+    surface_dims();
     g_dpy = open_display();
     if (g_dpy == EGL_NO_DISPLAY) {
         fprintf(stderr, "[native][gl] no EGL display\n");
@@ -482,12 +501,12 @@ static int open_context(void) {
         return 0;
     }
 #ifdef __SWITCH__
-    /* The game draws a 960x540 window; the compositor scales the layer. */
+    /* The game draws into the surface's window; the compositor scales it. */
     NWindow *win = nwindowGetDefault();
-    nwindowSetDimensions(win, SURFACE_W, SURFACE_H);
+    nwindowSetDimensions(win, g_surf_w, g_surf_h);
     g_surf = eglCreateWindowSurface(g_dpy, cfg, win, NULL);
 #else
-    const EGLint surf_attr[] = { EGL_WIDTH, SURFACE_W, EGL_HEIGHT, SURFACE_H, EGL_NONE };
+    const EGLint surf_attr[] = { EGL_WIDTH, g_surf_w, EGL_HEIGHT, g_surf_h, EGL_NONE };
     g_surf = eglCreatePbufferSurface(g_dpy, cfg, surf_attr);
 #endif
     const EGLint ctx_attr[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_NONE };
@@ -510,7 +529,7 @@ static int open_context(void) {
 #endif
     fprintf(stderr, "[native][gl] %s | %s | %s, surface %dx%d\n",
             (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
-            (const char *)glGetString(GL_VERSION), SURFACE_W, SURFACE_H);
+            (const char *)glGetString(GL_VERSION), g_surf_w, g_surf_h);
     return 1;
 }
 
@@ -519,9 +538,10 @@ static int open_context(void) {
  * the zoomed full screen; screenshots read back this much. */
 void isaac_native_view_size(int *w, int *h);
 void isaac_native_drawable_size(int *w, int *h) {
+    surface_dims();
     isaac_native_view_size(w, h);
-    if (*w <= 0 || *w > SURFACE_W) *w = SURFACE_W;
-    if (*h <= 0 || *h > SURFACE_H) *h = SURFACE_H;
+    if (*w <= 0 || *w > g_surf_w) *w = g_surf_w;
+    if (*h <= 0 || *h > g_surf_h) *h = g_surf_h;
 }
 
 #ifdef __SWITCH__
@@ -539,7 +559,7 @@ static void apply_view_crop(void) {
         const char *e = getenv("ISAAC_NATIVE_CROP_FLIP");
         flip = e && *e == '1';
     }
-    int top = flip ? 0 : SURFACE_H - h;
+    int top = flip ? 0 : g_surf_h - h;
     nwindowSetCrop(nwindowGetDefault(), 0, top, w, top + h);
     fprintf(stderr, "[native][gl] view %dx%d (crop %d,%d %dx%d)\n", w, h, 0, top, w, h);
     last_w = w;
