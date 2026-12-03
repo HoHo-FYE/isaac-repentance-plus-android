@@ -29,7 +29,7 @@
 
 int isaac_native_main(int argc, char **argv);
 
-static char segs[1024], guest[1024], saves[1024], shots[1024], pad[1024], crash[1024], logfile[1024];
+static char segs[1024], guest[1024], saves[1024], shots[1024], mods[1024], pad[1024], crash[1024], logfile[1024];
 
 int SDL_main(int argc, char *argv[]) {
     if (argc < 2 || !argv[1] || !*argv[1]) {
@@ -41,11 +41,13 @@ int SDL_main(int argc, char *argv[]) {
     snprintf(guest, sizeof guest, "%s/guest", base);
     snprintf(saves, sizeof saves, "%s/saves", base);
     snprintf(shots, sizeof shots, "%s/shots", base);
+    snprintf(mods, sizeof mods, "%s/mods", base);
     snprintf(pad, sizeof pad, "%s/gamecontrollerdb.txt", base);
     snprintf(crash, sizeof crash, "%s/crash.txt", base);
     snprintf(logfile, sizeof logfile, "%s/log.txt", base);
     mkdir(saves, 0755);
     mkdir(shots, 0755);
+    mkdir(mods, 0755);
 
     /* The [native] diagnostics go to stdout/stderr, which Android discards.
      * Teed into <files>/log.txt like the dArkOS launcher does. */
@@ -62,6 +64,9 @@ int SDL_main(int argc, char *argv[]) {
     setenv("ISAAC_SAVE_DIR", saves, 1);
     setenv("ISAAC_NATIVE_WINDOW", "1", 1);
     setenv("ISAAC_NATIVE_MODS", "1", 1);
+    /* Mods live in <files>/mods, outside guest/: the instance dir is
+     * replaceable (T7 self-extracts it from the APK) and must not own them. */
+    setenv("ISAAC_NATIVE_MODS_DIR", mods, 1);
     setenv("ISAAC_GAMECONTROLLERDB", pad, 1);
     setenv("ISAAC_NATIVE_SHOT_DIR", shots, 1);
     setenv("ISAAC_CRASH_LOG", crash, 1);
