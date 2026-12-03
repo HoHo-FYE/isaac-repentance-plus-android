@@ -1,0 +1,19 @@
+--- a/scripts/recomp/host/src/host_shims_fs.c
++++ b/scripts/recomp/host/src/host_shims_fs.c
+@@ -1011,6 +1011,15 @@
+     isaac_guest_free(fp);
+     cpu->EAX = 0;
+ }
++
++/* Flush every open written file to the host store without closing it.
++ * Called on SDL_APP_WILLENTERBACKGROUND so a force-kill after backgrounding
++ * never loses mod save data that fwrite produced but fclose has not yet
++ * committed. */
++void isaac_fs_flush_dirty(void) {
++    for (unsigned i = 0; i < FS_FILE_RG; ++i) {
++        if (g_file_used[i] && g_file_w[i]) fs_persist(fs_file_entry(i));
++    }
++}
+ 
+ void imp_api_ms_win_crt_stdio__fflush(CpuState *restrict cpu) {
+     (void)cpu;

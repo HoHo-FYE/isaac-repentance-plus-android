@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "isaac_host.h"
 
 #include "native_touchpad.h"
 
@@ -239,6 +240,14 @@ static void pump_events(void) {
         case SDL_APP_WILLENTERBACKGROUND:
         case SDL_APP_DIDENTERBACKGROUND:
         case SDL_APP_TERMINATING:
+            if (e.type == SDL_APP_WILLENTERBACKGROUND ||
+                e.type == SDL_APP_DIDENTERBACKGROUND ||
+                e.type == SDL_APP_TERMINATING) {
+                /* Force-kill after backgrounding would lose mod save data
+                 * that fwrite produced but fclose has not committed yet. */
+                extern void isaac_fs_flush_dirty(void);
+                isaac_fs_flush_dirty();
+            }
             isaac_touchpad_event(&e);
             break;
         case SDL_CONTROLLERDEVICEADDED:
@@ -362,6 +371,62 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
         if (ttrig[1] > out[7]) out[7] = ttrig[1];
     }
     memcpy(out + 8, s, 8);
+
+    /* The game's XInput -> ButtonAction mapping never populates the
+     * controller object's button bitmask (controller[0x20]): the press /
+     * release callbacks at 0xc9ed44 / 0xc9ed30 that should copy the device
+     * button bytes into that bitmask are never registered (NULL for every
+     * device), so Input.IsButtonPressed / IsButtonTriggered always see 0.
+     * Write the bitmask directly each poll, remapping XInput bit order to
+     * ButtonAction order, and set controller[8] |= 0x20 so TranslateButton
+     * skips its (empty) mapping table. */
+    {
+        /* The global input manager object lives at 0xc80068; its [0] is the
+         * vtable pointer.  Its [8]..[0xc] is the controller list (8-byte
+         * entries, entry[0] = controller object). */
+        uint32_t list_start = isaac_r32(0xc80068 + 8);
+        uint32_t list_end   = isaac_r32(0xc80068 + 12);
+        static int fix_dbg;
+        if (fix_dbg < 20) {
+            ++fix_dbg;
+            fprintf(stderr, "[native][sdl] fix: list=%08x..%08x\n", list_start, list_end);
+        }
+        if (list_start && list_end > list_start) {
+            uint32_t dev_entry = isaac_r32(list_start);   /* entry[0]  */
+            if (fix_dbg <= 20) fprintf(stderr, "[native][sdl] fix: dev=%08x\n", dev_entry);
+            if (dev_entry) {
+                    uint32_t mask = 0;
+                    if (w & 0x0001) mask |= 1u << 2;   /* DPad Up    -> UP       */
+                    if (w & 0x0002) mask |= 1u << 3;   /* DPad Down  -> DOWN     */
+                    if (w & 0x0004) mask |= 1u << 0;   /* DPad Left  -> LEFT     */
+                    if (w & 0x0008) mask |= 1u << 1;   /* DPad Right -> RIGHT    */
+                    if (w & 0x0010) mask |= 1u << 15;  /* Start      -> START    */
+                    if (w & 0x0020) mask |= 1u << 14;  /* Back       -> SELECT   */
+                    if (w & 0x0040) mask |= 1u << 10;  /* L3         -> LSTICK   */
+                    if (w & 0x0080) mask |= 1u << 13;  /* R3         -> RSTICK   */
+                    if (w & 0x0100) mask |= 1u << 8;   /* LB         -> LB       */
+                    if (w & 0x0200) mask |= 1u << 11;  /* RB         -> RB       */
+                    if (w & 0x1000) mask |= 1u << 4;   /* A          -> SHOOTD   */
+                    if (w & 0x2000) mask |= 1u << 5;   /* B          -> SHOOTR   */
+                    if (w & 0x4000) mask |= 1u << 6;   /* X          -> SHOOTL   */
+                    if (w & 0x8000) mask |= 1u << 7;   /* Y          -> SHOOTU   */
+                    if (out[6] > 128) mask |= 1u << 9; /* LT         -> LTRIGGER */
+                    if (out[7] > 128) mask |= 1u << 12;/* RT         -> RTRIGGER */
+                    /* dev_entry is the controller object (this) */
+                    isaac_w32(dev_entry + 0x20, mask);         /* low 32 bits  */
+                    isaac_w32(dev_entry + 0x24, 0);            /* high 32 bits */
+                    {   /* this[8] |= 0x20: TranslateButton passthrough */
+                        uint32_t flags = isaac_r32(dev_entry + 8);
+                        isaac_w32(dev_entry + 8, flags | 0x20);
+                    }
+                    /* IsButtonPressed(4, 0) maps ControllerIndex 0 -> -2 and
+                     * the lookup compares controller[0xc] with that value.
+                     * The constructor stores a counter (0,1,2,...) there, so
+                     * the lookup never matches.  Store -2 as well. */
+                    isaac_w32(dev_entry + 0x0c, 0xfffffffeu);
+                }
+            }
+        }
 
     /* One line per state change proves whether the pad reaches the guest. */
     static uint16_t last_w;
