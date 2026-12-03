@@ -15,7 +15,10 @@
 #include <string.h>
 #ifndef __SWITCH__
 #include <sys/mman.h>
+#ifdef __GLIBC__
+/* bionic only has backtrace() from API 33; the Android build omits it. */
 #include <execinfo.h>
+#endif
 #endif
 
 #include "isaac_host.h"
@@ -83,9 +86,11 @@ uint32_t isaac_va_escape(const void *p, const void *caller) {
     fprintf(stderr, "[native] FATAL: host pointer %p handed to the guest (outside the "
             "0x%08x guest map, base %p) from %p\n", p, ISAAC_HOST_BASE_VA,
             (void *)recomp_mem_base, caller);
+#ifdef __GLIBC__
     void *bt[24];
     int n = backtrace(bt, 24);
     backtrace_symbols_fd(bt, n, 2);
+#endif
     abort();
 }
 #endif

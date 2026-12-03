@@ -103,6 +103,28 @@ PROFILES["darkos"] = {
     "exe": "isaac.aarch64",
 }
 
+# Android arm64-v8a (NDK clang, bionic): the game as a shared object the APK
+# loads. SDL2 and OpenAL Soft ship next to it and resolve at load time, so the
+# link only pulls in what the NDK itself provides (EGL/GLESv2 stubs, log, z, m)
+# and leaves the rest undefined. The Debian sysroot's SDL2 and AL headers are
+# kept reachable through -idirafter only: a plain -I on its /usr/include would
+# shadow bionic's libc headers with glibc ones.
+ANDROID_API = os.environ.get("ISAAC_ANDROID_API", "26")
+ANDROID_TARGET = "--target=aarch64-linux-android" + ANDROID_API
+_DEB_INC = REPO / ".tools" / "sysroot-arm64" / "sysroot" / "usr" / "include"
+ANDROID_INC = ["-I", str(_DEB_INC / "SDL2"), "-idirafter", str(_DEB_INC),
+               "-idirafter", str(_DEB_INC / "aarch64-linux-gnu")]
+PROFILES["android"] = {
+    "host": ["-O2", "-g1", "-fPIC", "-DISAAC_NATIVE_GL=1", "-D_REENTRANT",
+             ANDROID_TARGET] + ANDROID_INC,
+    "lift": ["-O2", "-g1", "-fPIC", ANDROID_TARGET],
+    "ld": ["-shared", ANDROID_TARGET],
+    "gl": True,
+    "sdl": True,
+    "exe": "libisaac.so",
+    "shared": True,
+}
+
 # What --no-steam leaves out. Nothing outside native_switch.c calls these, and
 # it compiles those calls out with ISAAC_NO_STEAM.
 STEAM_SOURCES = {"native_steamcm.c", "native_steamproto.c", "native_steamsync.c", "native_steamauth.c",
@@ -456,12 +478,16 @@ def main() -> int:
                   "-lpng16", "-lbz2", "-lstdc++", "-lnx", "-lpthread", "-lz", "-lm"])
     else:
         exe = out / variant / prof.get("exe", "isaac_native")
-        if prof.get("sdl"):
-            gl_libs = ["-lSDL2", "-lEGL", "-lGLESv2", "-lopenal"]
+        if prof.get("shared"):
+            r = sh([args.cc] + prof["ld"] + args.ld_flags.split() + ["-o", str(exe)] + [str(o) for o in objs]
+                   + ["-lEGL", "-lGLESv2", "-llog", "-lz", "-lm"])
         else:
-            gl_libs = ["-lglfw", "-lEGL", "-lGLESv2", "-lopenal"]
-        r = sh([args.cc] + prof["ld"] + args.ld_flags.split() + ["-rdynamic", "-o", str(exe)] + [str(o) for o in objs]
-               + (gl_libs if real_gl else ["-lGL"]) + ["-lz", "-lm"])
+            if prof.get("sdl"):
+                gl_libs = ["-lSDL2", "-lEGL", "-lGLESv2", "-lopenal"]
+            else:
+                gl_libs = ["-lglfw", "-lEGL", "-lGLESv2", "-lopenal"]
+            r = sh([args.cc] + prof["ld"] + args.ld_flags.split() + ["-rdynamic", "-o", str(exe)] + [str(o) for o in objs]
+                   + (gl_libs if real_gl else ["-lGL"]) + ["-lz", "-lm"])
     if r.returncode:
         print(r.stderr[-6000:])
         return 1

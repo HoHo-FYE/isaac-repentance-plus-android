@@ -89,7 +89,7 @@ source: android
 
 - [x] T1: G0 门槛——取得并校验 DRM-free 镜像 `isaac-ng.exe.unpacked.exe` — acceptance: `build-rg52.cmd --check-only` 镜像校验通过（covers: S2.2）
 - [x] T2: 上游基线构建跑通（Linux/aarch64 卡片产物）— acceptance: 8 个阶段全部走完，产出 `isaac.aarch64`、`isaac.segs.bin`、`guest/` 与 `SHA256SUMS.txt`（depends: T1）
-- [ ] T3: Android NDK 编译链接入 — acceptance: 提升出的 C 以 NDK clang 编为 arm64-v8a 产物，编译链接零错误（covers: S2.3）（depends: T2）
+- [x] T3: Android NDK 编译链接入 — acceptance: 提升出的 C 以 NDK clang 编为 arm64-v8a 产物，编译链接零错误（covers: S2.3）（depends: T2）
 - [ ] T4: Android 宿主层（SDL2 Android + GLES3 + OpenAL Soft/AAudio）— acceptance: APK 在 Android 17 真机跑通空场景：窗口、渲染、音频、生命周期正常（covers: S2.4）（depends: T3）
 - [ ] T5: 游戏内容接入与无 root 文件布局 — acceptance: 真机进入游戏主菜单，资源与存档均读写应用私有目录（covers: S2.4）（depends: T4）
 - [ ] T6: 输入与存档闭环 — acceptance: 虚拟手柄/实体手柄可完整游玩一局，杀进程重启后存档保留（covers: S2.4）（depends: T5）
