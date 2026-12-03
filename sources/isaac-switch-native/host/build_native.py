@@ -118,7 +118,10 @@ PROFILES["android"] = {
     "host": ["-O2", "-g1", "-fPIC", "-DISAAC_NATIVE_GL=1", "-D_REENTRANT",
              ANDROID_TARGET] + ANDROID_INC,
     "lift": ["-O2", "-g1", "-fPIC", ANDROID_TARGET],
-    "ld": ["-shared", ANDROID_TARGET],
+    "ld": ["-shared", ANDROID_TARGET,
+           # Android 17 devices run 16 KB pages: every LOAD must be 16K-aligned
+           # or the linker refuses to load the library.
+           "-Wl,-z,max-page-size=16384"],
     "gl": True,
     "sdl": True,
     "exe": "libisaac.so",
