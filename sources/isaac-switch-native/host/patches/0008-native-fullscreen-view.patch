@@ -1,6 +1,6 @@
 --- a/scripts/recomp/host/src/host_shims_win.c
 +++ b/scripts/recomp/host/src/host_shims_win.c
-@@ -47,6 +47,79 @@
+@@ -47,6 +47,90 @@
      return -1;
  }
  
@@ -13,17 +13,19 @@
 + * screen: a wider surface keeps the 270 rows and adds columns, the PC's
 + * widescreen view (1174x540: 587x270 points on a 21:9 phone).
 + *
-+ * Windowed, that is always the surface. Full screen (Options -> Fullscreen,
-+ * or Fullscreen=1 in options.ini) GLFW sizes the window to the monitor, the
-+ * display below; ISAAC_NATIVE_FULLSCREEN_VIEW=<w>x<h> answers that with a
-+ * smaller window instead, which the engine fills with fewer points: the
-+ * zoomed view of the console releases (852x480: 426x240 points). Below
-+ * 480 rows or 800 columns the scale drops to 1 and the view zooms out, so
-+ * the size is clamped to the surface. Unset, full screen keeps the surface's
-+ * size. */
++ * Windowed it is ISAAC_NATIVE_WINDOWED_VIEW (the game's own 960x540:
++ * 480x270 points, letterboxed on a wider screen; unset, the surface). Full
++ * screen (Options -> Fullscreen, or Fullscreen=1 in options.ini) GLFW sizes
++ * the window to the monitor below and gets ISAAC_NATIVE_FULLSCREEN_VIEW
++ * instead, clamped to the surface -- the phone's aspect then fills the
++ * display (1174x540: 587x270 points on a 21:9 phone), a smaller view is the
++ * console releases' zoom (852x480: 426x240 points). Below 480 rows or 800
++ * columns the scale drops to 1 and the view zooms out. Unset, full screen
++ * keeps the surface's size. */
 +#define NATIVE_SURFACE_W 960
 +#define NATIVE_SURFACE_H 540
 +static int g_surf_w = NATIVE_SURFACE_W, g_surf_h = NATIVE_SURFACE_H;
++static int g_win_w, g_win_h;      /* windowed view; 0 = the surface */
 +static int g_fs_w, g_fs_h;
 +static int win_is_game(const char *cls) {
 +    return cls && strncmp(cls, "GLFW3", 5) == 0 && !strstr(cls, "Helper");
@@ -39,7 +41,16 @@
 +        g_surf_h = sh;
 +        isaac_log("[isaac][ui] surface is %dx%d", sw, sh);
 +    }
-+    const char *e = getenv("ISAAC_NATIVE_FULLSCREEN_VIEW");
++    const char *e = getenv("ISAAC_NATIVE_WINDOWED_VIEW");
++    int ww = 0, wh = 0;
++    if (e && sscanf(e, "%dx%d", &ww, &wh) == 2 && ww >= 800 && wh >= 480) {
++        if (ww > g_surf_w) ww = g_surf_w;
++        if (wh > g_surf_h) wh = g_surf_h;
++        g_win_w = ww;
++        g_win_h = wh;
++        isaac_log("[isaac][ui] windowed is a %dx%d window", ww, wh);
++    }
++    e = getenv("ISAAC_NATIVE_FULLSCREEN_VIEW");
 +    int fw = 0, fh = 0;
 +    if (e && sscanf(e, "%dx%d", &fw, &fh) == 2) {
 +        if (fw > g_surf_w) fw = g_surf_w;
@@ -55,13 +66,13 @@
 +    native_surface_init();
 +    /* The engine's borderless full screen asks for one column more than
 +     * the display (1281x720), so a size that covers it counts. */
-+    if (*w >= DISPLAY_W && *h >= DISPLAY_H && g_fs_w) {
-+        *w = (uint32_t)g_fs_w;
-+        *h = (uint32_t)g_fs_h;
++    if (*w >= DISPLAY_W && *h >= DISPLAY_H) {
++        *w = (uint32_t)(g_fs_w ? g_fs_w : g_surf_w);
++        *h = (uint32_t)(g_fs_h ? g_fs_h : g_surf_h);
 +        return;
 +    }
-+    *w = (uint32_t)g_surf_w;
-+    *h = (uint32_t)g_surf_h;
++    *w = (uint32_t)(g_win_w ? g_win_w : g_surf_w);
++    *h = (uint32_t)(g_win_h ? g_win_h : g_surf_h);
 +}
 +/* The game window's client size: what the engine draws into, from the
 + * bottom-left corner of the surface. */
@@ -80,7 +91,7 @@
  /* Resolve a WNDCLASS/WNDCLASSEX class-name argument: a MAKEINTRESOURCE atom
   * (high word 0) or a guest pointer to a (wide or ansi) string. */
  static const char *win_class_of(uint32_t name_va, int wide, char *buf,
-@@ -114,6 +187,9 @@
+@@ -114,6 +198,9 @@
      g_win[g_win_n].cls = -1;
      for (int i = 0; i < g_wc_n; ++i)
          if (strcmp(g_wc[i].name, c) == 0) { g_win[g_win_n].cls = i; break; }
@@ -90,7 +101,7 @@
      ++g_win_n;
      isaac_log("[isaac][ui] CreateWindowEx%c class=\"%s\" title=\"%s\" "
                "style=0x%08x %ux%u -> hwnd 0x%08x",
-@@ -348,7 +424,22 @@
+@@ -348,7 +435,22 @@
      cpu->EAX = 1;
  }
  void imp_user32__SetWindowPos(CpuState *restrict cpu) {
@@ -114,7 +125,7 @@
      cpu->EAX = 1;
  }
  void imp_user32__GetWindowLongA(CpuState *restrict cpu) {
-@@ -373,7 +464,16 @@
+@@ -373,7 +475,16 @@
      if (isaac_is_guest_va(r)) {
          int32_t l = (int32_t)isaac_r32(r + 0), t = (int32_t)isaac_r32(r + 4);
          int32_t rr = (int32_t)isaac_r32(r + 8), b = (int32_t)isaac_r32(r + 12);

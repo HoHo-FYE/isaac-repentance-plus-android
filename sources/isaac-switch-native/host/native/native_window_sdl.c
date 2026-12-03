@@ -34,6 +34,7 @@
 void isaac_input_key(uint32_t vk, uint32_t scancode, int extended, int down);
 void isaac_native_request_quit(void);
 uint32_t isaac_native_game_tick(void);
+void isaac_native_drawable_size(int *w, int *h);   /* the engine's view (native_gl.c) */
 
 static SDL_Window *g_win;
 static SDL_GLContext g_ctx;
@@ -748,7 +749,19 @@ static void perf_frame(double pass_ms, double present_ms) {
     for (int i = 0; i < 5; ++i) g_perf_last_gl[i] = gl[i];
 }
 
-/* ---- FBO: the game's 960x540 surface, scaled to the drawable ----------------- */
+/* ---- FBO: the engine's window surface, scaled to the drawable -----------------
+ * The FBO must equal the engine's window (its view, patch 0008): the engine
+ * renders at that size once it has seen a resize, and at the FBO's size
+ * before one -- any mismatch draws past the view (the clipped/shifted scene).
+ * present() re-creates the FBO when the view changes (the Fullscreen toggle). */
+
+static void fbo_release(void) {
+    if (g_fbo) glDeleteFramebuffers(1, &g_fbo);
+    if (g_fbo_tex) glDeleteTextures(1, &g_fbo_tex);
+    if (g_fbo_depth) glDeleteRenderbuffers(1, &g_fbo_depth);
+    g_fbo = g_fbo_tex = g_fbo_depth = 0;
+    g_fbo_ok = 0;
+}
 
 static int fbo_make(int w, int h) {
     glGenTextures(1, &g_fbo_tex);
@@ -864,12 +877,54 @@ static void present(void) {
     g_draw_w = dw;
     g_draw_h = dh;
 
+    /* The FBO follows the engine's window (its view): it changes when the
+     * Options -> Fullscreen toggle resizes the window (patch 0008). */
+    {
+        int nw = 0, nh = 0;
+        isaac_native_drawable_size(&nw, &nh);
+        if (g_fbo_ok && nw > 0 && nh > 0 && (nw != g_fw || nh != g_fh)) {
+            fbo_release();
+            g_fbo_ok = fbo_make(nw, nh);
+            fprintf(stderr, "[native][sdl] fbo resized to %dx%d\n", nw, nh);
+        }
+    }
+
     if (g_fbo_ok) {
-        float sx = (float)dw / (float)g_fw, sy = (float)dh / (float)g_fh;
-        float s = sx < sy ? sx : sy;
-        int vw = (int)((float)g_fw * s + 0.5f);
-        int vh = (int)((float)g_fh * s + 0.5f);
-        int x = (dw - vw) / 2, y = (dh - vh) / 2;
+        /* The engine's view: its window's client size (patch 0008), drawn
+         * from the FBO's bottom-left corner. The whole surface when
+         * windowed; the zoomed crop when Options -> Fullscreen is on. */
+        int cw = g_fw, ch = g_fh;
+        isaac_native_drawable_size(&cw, &ch);
+        if (cw <= 0 || cw > g_fw) cw = g_fw;
+        if (ch <= 0 || ch > g_fh) ch = g_fh;
+        /* The engine leaves a few rows undrawn at the FBO's vertical edges
+         * in menus/title scenes -- a hard black seam on screen. Crop them
+         * from the source (proportionally, so the aspect is kept) and let
+         * the height always fill: side bars are fine, top/bottom gaps are
+         * not. If the scaled width overflows the screen, crop the sides. */
+        const int edge = 8;
+        int sy0 = edge, sx0 = (int)((float)edge * (float)cw / (float)ch + 0.5f);
+        int sw = cw - 2 * sx0, sh = ch - 2 * sy0;
+        if (sw < 8 || sh < 8) { sx0 = sy0 = 0; sw = cw; sh = ch; }
+        float s = (float)dh / (float)sh;
+        int vw = (int)((float)sw * s + 0.5f), vh = dh;
+        int x = (dw - vw) / 2, y = 0;
+        int bx0 = sx0, bx1 = sx0 + sw;
+        if (vw > dw) {
+            int cut = (int)((float)sw * (1.0f - (float)dw / (float)vw) * 0.5f + 0.5f);
+            bx0 += cut;
+            bx1 -= cut;
+            vw = dw;
+            x = 0;
+        }
+        {
+            static int once;
+            if (!once) {
+                once = 1;
+                fprintf(stderr, "[native][sdl] blit %d,%d %dx%d <- %d,%d %d,%d of fbo %dx%d (draw %dx%d)\n",
+                        x, y, vw, vh, bx0, sy0, bx1, sy0 + sh, g_fw, g_fh, dw, dh);
+            }
+        }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, dw, dh);
@@ -879,7 +934,7 @@ static void present(void) {
 
         glBindFramebuffer(GL_READ_FRAMEBUFFER, g_fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glBlitFramebuffer(0, 0, g_fw, g_fh, x, y, x + vw, y + vh,
+        glBlitFramebuffer(bx0, sy0, bx1, sy0 + sh, x, y, x + vw, y + vh,
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
         isaac_touchpad_draw(dw, dh);
     }
@@ -966,7 +1021,12 @@ int isaac_native_window_open(int w, int h) {
     }
     SDL_GL_GetDrawableSize(g_win, &g_draw_w, &g_draw_h);
 
-    g_fbo_ok = fbo_make(w, h);
+    /* The FBO is the engine's window (its view), not the surface: the two
+     * must agree or the engine renders past the view. */
+    int vw = w, vh = h;
+    isaac_native_drawable_size(&vw, &vh);
+    if (vw <= 0 || vh <= 0) { vw = w; vh = h; }
+    g_fbo_ok = fbo_make(vw, vh);
     fbo_bind();
     pad_scan();
     perf_init();
@@ -996,11 +1056,7 @@ void isaac_native_window_swap(void) {
 
 void isaac_native_window_close(void) {
     pad_close();
-    if (g_fbo) glDeleteFramebuffers(1, &g_fbo);
-    if (g_fbo_tex) glDeleteTextures(1, &g_fbo_tex);
-    if (g_fbo_depth) glDeleteRenderbuffers(1, &g_fbo_depth);
-    g_fbo = g_fbo_tex = g_fbo_depth = 0;
-    g_fbo_ok = 0;
+    fbo_release();
     if (g_ctx) SDL_GL_DeleteContext(g_ctx);
     g_ctx = NULL;
     if (g_win) SDL_DestroyWindow(g_win);

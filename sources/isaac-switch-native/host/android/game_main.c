@@ -91,6 +91,13 @@ int SDL_main(int argc, char *argv[]) {
     setenv("ISAAC_NATIVE_SURFACE", surface, 1);
     LOGI("game: screen %dx%d -> surface %s", mode.w, mode.h, surface);
 
+    /* Options -> Fullscreen switches the engine's window (patch 0008):
+     * windowed is the game's own 960x540 (480x270 points, 16:9, letterboxed
+     * on a wide screen), full screen is the surface -- the phone's aspect
+     * fills the display (1174x540: 587x270 points on this phone). */
+    setenv("ISAAC_NATIVE_WINDOWED_VIEW", "960x540", 1);
+    LOGI("game: windowed view 960x540, full screen %s", surface);
+
     char *gargv[] = { "isaac", segs, guest, "main", NULL };
     LOGI("game: segs=%s", segs);
     LOGI("game: guest=%s", guest);
