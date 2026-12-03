@@ -59,8 +59,10 @@ CPU use, tick rate and frequencies. Adding `ISAAC_PERF_SAMPLES=1` runs the
 200 Hz SIGPROF sampler and writes `prof.txt`. The binary keeps its symbol
 table, so `tools/symbolize_prof.py` can name the PCs on a PC.
 
-The shipped launcher leaves `ISAAC_PERF=0`; the build folder's `log.txt`
-still records boot errors and a `crash.txt` dump is written if the game dies.
+The shipped launcher sets `ISAAC_PERF=1` and `ISAAC_PERF_SAMPLES=1`, so
+`log.txt` and `prof.txt` are written next to the port. Set both to 0 for a
+minimal run; `log.txt` and a `crash.txt` dump are still produced if the game
+reports an error or dies.
 
 ## Known harmless log noise
 

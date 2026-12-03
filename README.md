@@ -134,11 +134,11 @@ The defaults are tuned for the RG52 Mini:
 - `ISAAC_NATIVE_VSYNC=0` - no compositor, show the frame as soon as it is ready
 - `ISAAC_NATIVE_GLQ_WINDOW=1` - render thread, about 57 fps instead of 30
 - `ISAAC_NATIVE_SCALE=1.0` - internal 960x540 buffer, upscaled to 1280x720
-- `ISAAC_PERF=0`, `ISAAC_PERF_SAMPLES=0` - diagnostics off in the shipped
-  launcher; the build folder's `log.txt` still records boot errors
+- `ISAAC_PERF=1`, `ISAAC_PERF_SAMPLES=1` - the launcher writes a per-60-frame
+  line to `log.txt` and a sampled `prof.txt`; set both to 0 for a minimal run
 
-`ISAAC_PERF=1` prints a per-60-frame line to `log.txt`; adding
-`ISAAC_PERF_SAMPLES=1` writes `prof.txt` for `tools/symbolize_prof.py`.
+`prof.txt` is symbolized on a PC with `tools/symbolize_prof.py`; the binary
+keeps its symbol table.
 
 ## Legal
 
