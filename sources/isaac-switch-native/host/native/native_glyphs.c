@@ -183,3 +183,17 @@ void isaac_hook_anm2_text(uint32_t esp) {
     }
     free(out);
 }
+
+
+/* Cookie-sanity probe inserted into sub_006e70a3 via LIFT_HOOKS: reads the
+ * saved /GS cookie at [ebp-16] and compares with __security_cookie^ebp.
+ * Logs the first corruption point so we can name the guilty callee. */
+void isaac_hook_cookie_check(uint32_t ebp, uint32_t va) {
+    uint32_t saved = *(const uint32_t *)(recomp_mem_base + ebp - 16u);
+    uint32_t global = *(const uint32_t *)(recomp_mem_base + 0xc213b4u);
+    uint32_t expected = global ^ ebp;
+    if (saved != expected) {
+        fprintf(stderr, "[isaac][cookie] CORRUPTED at VA 0x%08x: saved=0x%08x expected=0x%08x ebp=0x%08x\n",
+                va, saved, expected, ebp);
+    }
+}
