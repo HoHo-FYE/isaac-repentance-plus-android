@@ -158,8 +158,6 @@ static struct {
 } g_f[MAX_FINGERS];
 
 static _Atomic uint16_t g_buttons;   /* bit per zone, for overlay highlight */
-static _Atomic int16_t g_axis0, g_axis1;
-static _Atomic uint8_t g_lt, g_rt;
 
 /* Track which stick-direction keys are currently held. */
 static int g_lstick_held[4];
@@ -270,21 +268,17 @@ static void publish(void) {
     }
 
     atomic_store(&g_buttons, w);
-    atomic_store(&g_axis0, (int16_t)sx);
-    atomic_store(&g_axis1, (int16_t)sy);
-    atomic_store(&g_lt, lt ? 255 : 0);
-    atomic_store(&g_rt, rt ? 255 : 0);
 }
 
 int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4], uint8_t triggers[2]) {
     if (!isaac_touchpad_enabled()) return 0;
-    *buttons = atomic_load(&g_buttons);
-    axes[0] = atomic_load(&g_axis0);
-    axes[1] = atomic_load(&g_axis1);
-    axes[2] = 0;
-    axes[3] = 0;
-    triggers[0] = atomic_load(&g_lt);
-    triggers[1] = atomic_load(&g_rt);
+    /* Virtual controller sends keyboard events only.  Do NOT inject XInput
+     * buttons/axes: the zone bitmask (Z_ESC=3 -> bit 3) collides with XInput
+     * DPad-Right, and the stick axes trigger gamepad input on top of the
+     * WASD / arrow-key keyboard events. */
+    *buttons = 0;
+    axes[0] = axes[1] = axes[2] = axes[3] = 0;
+    triggers[0] = triggers[1] = 0;
     return 1;
 }
 
