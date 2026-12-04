@@ -648,9 +648,8 @@ void isaac_touchpad_draw(int dw, int dh) {
         snprintf(str_fps, sizeof str_fps, "%.0f FPS", g_fps.fps_ema);
         snprintf(str_ft,  sizeof str_ft,  "%.1f MS", g_fps.ft_ema);
         int scale = 2;
-        float rx = (float)dw - 4.0f;
-        float ry = 3.0f;
-        /* bright background rect (2 triangles) */
+        float rx = (float)dw - 60.0f;
+        float ry = 30.0f;
         float bgw = 72.0f, bgh = 24.0f;
         float bgx = rx - bgw, bgy = ry;
         float qv[4][2] = {{bgx,bgy},{bgx+bgw,bgy},{bgx+bgw,bgy+bgh},{bgx,bgy+bgh}};
@@ -665,14 +664,6 @@ void isaac_touchpad_draw(int dw, int dh) {
                          0.2f, 0.8f, 1.0f, 1.0f);
     }
     int fps_count = k / 6 - fps_first;
-    {
-        static int once;
-        if (!once) {
-            once = 1;
-            fprintf(stderr, "[native][touchpad] fps overlay: dw=%d dh=%d fps_first=%d fps_count=%d k=%d\n",
-                    dw, dh, fps_first, fps_count, k);
-        }
-    }
 
     /* Save GL state. */
     GLint prev_prog = 0, prev_vao = 0, prev_buf = 0;
