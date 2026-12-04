@@ -132,9 +132,9 @@ static SDL_Scancode zone_scancode(int zone) {
     }
 }
 
-/* Left stick -> WASD (up, left, down, right). */
+/* Left stick -> W/Q/S/D (up, left, down, right). */
 static const SDL_Scancode g_lstick_keys[4] = {
-    SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D,
+    SDL_SCANCODE_W, SDL_SCANCODE_Q, SDL_SCANCODE_S, SDL_SCANCODE_D,
 };
 /* Right stick -> arrow keys. */
 static const SDL_Scancode g_rstick_keys[4] = {
@@ -501,7 +501,7 @@ void isaac_touchpad_draw(int dw, int dh) {
 
     /* Joysticks: base ring + knob. */
     struct { int zone; const char *label; } sticks[] = {
-        { Z_LSTICK, "WASD" }, { Z_RSTICK, "ARROWS" },
+        { Z_LSTICK, "WQSD" }, { Z_RSTICK, "ARROWS" },
     };
     for (unsigned i = 0; i < sizeof sticks / sizeof sticks[0]; ++i) {
         float cx, cy, r;
