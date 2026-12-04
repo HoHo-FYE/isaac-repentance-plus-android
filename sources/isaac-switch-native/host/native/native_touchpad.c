@@ -642,46 +642,29 @@ void isaac_touchpad_draw(int dw, int dh) {
     int lab_count = k / 6 - lab_first;
 
     /* FPS / frame-time overlay, top-right corner. */
+    int fps_first = k / 6;
     {
-        char buf_fps[32], buf_ft[32];
-        snprintf(buf_fps, sizeof buf_fps, "FPS %.0f", g_fps.fps_ema);
-        snprintf(buf_ft,  sizeof buf_ft,  "%.1f MS", g_fps.ft_ema);
-        float m = unit();
-        int scale = (int)(m * 0.018f);
-        if (scale < 2) scale = 2;
-        float rh = 10.0f * (float)scale;
-        float rx = (float)dw - 8.0f * (float)scale;
-        /* semi-transparent background */
-        float bgx = (float)dw - 46.0f * (float)scale;
-        float bgy = 4.0f * (float)scale;
-        float bgw = 42.0f * (float)scale, bgh = rh * 2 + 4.0f * (float)scale;
-        int bg_first = k / 6;
-        k += fan(&buf[k], bgx + bgw * 0.5f, bgy + bgh * 0.5f,
-                 bgw > bgh ? bgw * 0.71f : bgh * 0.71f,
-                 0.0f, 0.0f, 0.0f, 0.35f, 24);
-        counts[nfan++] = 26;
-        /* actually draw a rect via two triangles instead of a fan */
-        (void)bg_first;
-        k -= 26 * 6;  /* undo the fan, use a quad below */
-        --nfan;
-        {
-            int qf = k / 6;
-            float qv[4][2] = {{bgx, bgy}, {bgx + bgw, bgy}, {bgx + bgw, bgy + bgh}, {bgx, bgy + bgh}};
-            int qi[6] = {0, 1, 2, 0, 2, 3};
-            for (int t = 0; t < 6; ++t) {
-                buf[k++] = qv[qi[t]][0]; buf[k++] = qv[qi[t]][1];
-                buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.40f;
-            }
-            first[nfan] = qf;
-            counts[nfan++] = 6;
+        char str_fps[32], str_ft[32];
+        snprintf(str_fps, sizeof str_fps, "%.0f FPS", g_fps.fps_ema);
+        snprintf(str_ft,  sizeof str_ft,  "%.1f MS", g_fps.ft_ema);
+        int scale = 2;
+        float rx = (float)dw - 4.0f;          /* right edge */
+        float ry = 3.0f;                      /* top edge */
+        /* background: two triangles */
+        float bgw = 56.0f, bgh = 22.0f;
+        float bgx = rx - bgw, bgy = ry;
+        float qv[4][2] = {{bgx,bgy},{bgx+bgw,bgy},{bgx+bgw,bgy+bgh},{bgx,bgy+bgh}};
+        int qi[6] = {0,1,2, 0,2,3};
+        for (int t = 0; t < 6; ++t) {
+            buf[k++] = qv[qi[t]][0]; buf[k++] = qv[qi[t]][1];
+            buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.55f;
         }
-        float ty = bgy + 3.0f * (float)scale;
-        k += label_right(&buf[k], rx, ty + 3.5f * (float)scale, scale, buf_fps,
-                         0.4f, 1.0f, 0.4f, 0.90f);
-        ty += rh;
-        k += label_right(&buf[k], rx, ty + 3.5f * (float)scale, scale, buf_ft,
-                         0.4f, 0.8f, 1.0f, 0.90f);
+        k += label_right(&buf[k], rx - 4.0f, ry + 4.0f, scale, str_fps,
+                         0.3f, 1.0f, 0.3f, 1.0f);
+        k += label_right(&buf[k], rx - 4.0f, ry + 14.0f, scale, str_ft,
+                         0.3f, 0.8f, 1.0f, 1.0f);
     }
+    int fps_count = k / 6 - fps_first;
 
     /* Save GL state. */
     GLint prev_prog = 0, prev_vao = 0, prev_buf = 0;
@@ -714,6 +697,7 @@ void isaac_touchpad_draw(int dw, int dh) {
         glDrawArrays(GL_TRIANGLE_FAN, first[i], counts[i]);
     }
     if (lab_count > 0) glDrawArrays(GL_TRIANGLES, lab_first, lab_count);
+    if (fps_count > 0) glDrawArrays(GL_TRIANGLES, fps_first, fps_count);
 
     glUseProgram((GLuint)prev_prog);
     glBindVertexArray((GLuint)prev_vao);
