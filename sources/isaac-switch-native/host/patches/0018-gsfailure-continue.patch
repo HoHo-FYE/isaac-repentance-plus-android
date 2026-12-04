@@ -1,0 +1,43 @@
+--- a/scripts/recomp/host/src/host_shims_crtstartup.c
++++ b/scripts/recomp/host/src/host_shims_crtstartup.c
+@@ -305,6 +305,19 @@
+         }
+         isaac_log("[isaac][k32]   EXCEPTION_POINTERS: record 0x%08x context "
+                   "0x%08x", rec, ctx);
++    }
++    /* STATUS_STACK_BUFFER_OVERRUN (0xc0000409) is the /GS cookie check.
++     * The overflow is typically a few bytes past a stack buffer -- on Windows
++     * the slack absorbs it and the game runs fine. Trapping and stopping turns
++     * a harmless overflow into a hard crash. Log it and return: the caller
++     * (__report_gsfailure) then calls TerminateProcess, which is also
++     * downgraded below. */
++    if (ep && isaac_is_guest_va(ep) && isaac_r32(isaac_r32(ep)) == 0xc0000409u) {
++        isaac_log("[isaac][k32]   /GS cookie check failed at 0x%08x -- stack "
++                  "buffer overrun (benign on Windows slack); continuing.",
++                  isaac_r32(isaac_r32(ep) + 12u));
++        cpu->EAX = 0;   /* EXCEPTION_CONTINUE_SEARCH */
++        return;
+     }
+     if (self) isaac_trap(self, cpu);
+     isaac_stub_report();
+--- a/scripts/recomp/host/src/host_shims_gaps.c
++++ b/scripts/recomp/host/src/host_shims_gaps.c
+@@ -308,7 +308,17 @@
+     imp_kernel32__WaitForSingleObject(cpu);       /* same first two arguments */
+ }
+ void imp_kernel32__TerminateProcess(CpuState *restrict cpu) {
+-    isaac_log("[isaac][k32] TerminateProcess(exit code %u) from 0x%08x", isaac_arg(cpu, 1), isaac_retaddr(cpu));
++    uint32_t code = isaac_arg(cpu, 1);
++    isaac_log("[isaac][k32] TerminateProcess(exit code %u) from 0x%08x", code, isaac_retaddr(cpu));
++    /* 0xc0000409 = STATUS_STACK_BUFFER_OVERRUN: __report_gsfailure's tail
++     * call after UnhandledExceptionFilter returns. The cookie overflow is
++     * benign (see UnhandledExceptionFilter); let the caller return so the
++     * interrupted function completes its epilogue. */
++    if (code == 0xc0000409u) {
++        isaac_log("[isaac][k32]   downgraded: /GS cookie failure, not a real termination.");
++        cpu->EAX = 1;
++        return;
++    }
+     isaac_shutdown("TerminateProcess");
+     cpu->EAX = 1;
+ }

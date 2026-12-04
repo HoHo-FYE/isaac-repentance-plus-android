@@ -1,0 +1,16 @@
+--- a/scripts/recomp/host/src/host_trap.c
++++ b/scripts/recomp/host/src/host_trap.c
+@@ -345,7 +345,12 @@
+     isaac_log("[isaac] ==========================================");
+     fflush(stdout);
+     fflush(stderr);
+-    exit(1);
++    /* _Exit, not exit: exit runs atexit handlers and static destructors,
++     * where SDL/OpenAL tear down mutexes and a concurrent lock lands on a
++     * destroyed mutex -- Android FORTIFY then abort()s, burying the real
++     * diagnosis under "pthread_mutex_lock called on a destroyed mutex".
++     * The reports above are already flushed; nothing else needs to run. */
++    _Exit(1);
+ }
+ 
+ void isaac_stub_report(void) {

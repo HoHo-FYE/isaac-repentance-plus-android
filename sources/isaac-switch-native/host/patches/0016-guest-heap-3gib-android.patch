@@ -1,0 +1,24 @@
+--- a/scripts/recomp/host/include/isaac_host.h
++++ b/scripts/recomp/host/include/isaac_host.h
+@@ -151,10 +151,21 @@
+ #undef  ISAAC_GUARD_VA
+ #undef  ISAAC_HOST_BASE_VA
+ #define ISAAC_HEAP_VA         0x1c100000u
++#ifdef __ANDROID__
++/* Phones carry 8-16 GB RAM. The engine's Lua pool (VirtualAlloc 1 GiB +
++ * 1028 MiB) plus mod data (Fiend Folio 484 MB, StageAPI, ...) needs ~2.6 GiB
++ * of arena; 768 MiB left only 134 MiB free and the pool overflow shredded
++ * the heap during mod loading. */
++#define ISAAC_HEAP_SIZE       0xC0000000u       /* 3 GiB */
++#define ISAAC_GUEST_LIMIT_VA  0xDC100000u
++#define ISAAC_GUARD_VA        0xDC100000u
++#define ISAAC_HOST_BASE_VA    0xDC200000u
++#else
+ #define ISAAC_HEAP_SIZE       0x30000000u       /* 768 MiB */
+ #define ISAAC_GUEST_LIMIT_VA  0x4c100000u
+ #define ISAAC_GUARD_VA        0x4c100000u
+ #define ISAAC_HOST_BASE_VA    0x4c200000u
++#endif
+ #endif
+ 
+ /* True if `va` is somewhere the guest is allowed to touch. Host code uses this

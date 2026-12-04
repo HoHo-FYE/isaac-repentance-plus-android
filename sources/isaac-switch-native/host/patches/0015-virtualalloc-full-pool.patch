@@ -1,0 +1,62 @@
+--- a/scripts/recomp/host/src/host_shims_heap.c
++++ b/scripts/recomp/host/src/host_shims_heap.c
+@@ -194,6 +194,12 @@
+         ++g_stat.corrupt;
+         isaac_log("[isaac][heap] free(0x%08x): header/footer disagree (size %u) "
+                   "-- a guest overrun; ignoring the free.", p, sz);
++        if (b >= g_arena_lo + HDR_BYTES) {
++            uint32_t pf = isaac_r32(b - FTR_BYTES);
++            uint32_t psz = pf & ~(ALIGN - 1u);
++            isaac_log("[isaac][heap]   prev_footer=0x%08x prev_block=0x%08x..0x%08x (sz %u) "
++                      "raw_hdr=0x%08x", pf, b - psz, b, psz, isaac_r32(b));
++        }
+         return;
+     }
+     g_stat.live -= sz;
+@@ -341,32 +347,21 @@
+         cpu->EAX = (type & MEM_COMMIT) ? addr : 0;
+         return;
+     }
+-    /* Round 24f: a reserve-only request above ISAAC_RESERVE_MAX_MIB (default
+-     * 128) fails. The engine reserves address space for its Lua arena with a
+-     * ladder (1 GiB, then 512 MB, ...); on Windows that costs nothing until
+-     * committed, here the arena is always committed, so the reservation is
+-     * real memory -- and its guest lua_Alloc is replaced by the host
+-     * allocator anyway (host_lua.c), so the range is never used. With the
+-     * 768 MiB arena the 512 MB step succeeded and left too little for the
+-     * sound catalogue (269 MB of PCM, preloaded at boot). The 192 MiB arena
+-     * had refused both steps implicitly; 128 MiB is that behaviour, stated. */
+-    if ((type & MEM_RESERVE) && !(type & MEM_COMMIT)) {
+-        static uint32_t cap;
+-        if (!cap) {
+-            const char *e = getenv("ISAAC_RESERVE_MAX_MIB");
+-            unsigned long mib = (e && *e) ? strtoul(e, NULL, 10) : 128ul;
+-            cap = mib ? (uint32_t)(mib << 20) : 0xFFFFFFFFu;
+-        }
+-        if (size > cap) {
+-            isaac_log("[isaac][heap] VirtualAlloc(MEM_RESERVE %u MiB) refused: above ISAAC_RESERVE_MAX_MIB "
+-                      "(%u MiB); the arena is always committed and the guest's Lua allocator is not used",
+-                      size >> 20, cap >> 20);
+-            cpu->EAX = 0;
+-            return;
+-        }
+-    }
++    /* The engine reserves its Lua pool with a ladder (1 GiB, then 512 MB, ...).
++     * The pool must be granted at the REQUESTED size: the engine's pool
++     * allocator computes offsets from the requested size, so a smaller block
++     * makes it write past the end -- with 64 KiB token blocks the writes
++     * shredded the guest heap during mod loading (header/footer disagree,
++     * double free, abort in the Lua VM). The pages are demand-zero from mmap,
++     * so only the first page needs an explicit zero for reused blocks;
++     * memset-ing a 1 GiB pool would commit the whole range. */
+     uint32_t p = guest_malloc(size);
+-    if (p) memset(isaac_g(p), 0, size);   /* VirtualAlloc zeroes; malloc does not */
++    if (p) {
++        if ((type & MEM_COMMIT) || size <= 0x100000u)
++            memset(isaac_g(p), 0, size);
++        else
++            memset(isaac_g(p), 0, 4096);
++    }
+     cpu->EAX = p;
+     heap_trace("VirtualAlloc", size, p, cpu);
+ }
