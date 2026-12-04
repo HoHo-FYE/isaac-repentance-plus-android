@@ -1,15 +1,17 @@
-/* On-screen virtual gamepad for touch-only devices (T6).
+/* On-screen virtual keyboard controller for touch-only devices.
  *
- * The game polls XInput through isaac_native_pad_state; on a phone there is
- * no pad, so this feeds the same state from touch: a dynamic stick on the
- * left (move / menu), an A/B/X/Y diamond on the right (in game the face
- * buttons are the four shoot directions, in menus A/B confirm/cancel), LB/RB
- * and LT/RT stacked on the top corners, Menu (+) and View (-) at the top
- * centre. A translucent overlay drawn after the frame blit shows the zones.
+ * Layout (see design sketch):
+ *   Esc  R                     (top)
+ *   Spc  E        Q  LAlt      (middle)
+ *   [WASD stick]  Tab  Enter  [Arrow stick]  (bottom)
  *
- * Events arrive on the game thread (pump_events -> isaac_touchpad_event);
- * isaac_native_pad_state reads on the same thread. The overlay runs on the
- * render thread and only reads the published state, which is atomic.
+ * Touches map to keyboard events (SDL_PushEvent -> pump_events -> key_event
+ * -> isaac_input_key), which reach the game's WM_KEYDOWN path.  This avoids
+ * the XInput -> ButtonAction mapping gaps (NULL callbacks, empty translation
+ * table, controller-ID mismatch) that make Input.IsButtonPressed always 0.
+ *
+ * Left stick: WASD.  Right stick: arrow keys.  A stick direction presses the
+ * key when deflected past a threshold and releases it on return to centre.
  */
 #include "native_touchpad.h"
 
@@ -32,40 +34,7 @@ int isaac_touchpad_enabled(void) {
     return g_enabled;
 }
 
-/* ---- geometry ------------------------------------------------------------
- * Zones live in normalized window coords (finger events give 0..1); shapes
- * are sized from the drawable in pixels so they stay circular. */
-
-/* Z_NONE = 0 so a zero-initialised slot is empty (a static array starts
- * all-zero; the old -1 sentinel made every slot a ghost stick and the first
- * MAX_FINGERS taps were eaten as duplicate-downs). */
-enum { Z_NONE = 0, Z_STICK, Z_A, Z_B, Z_X, Z_Y, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
-
-/* XInput word bits the game reads (native_window_sdl.c's pad_state).
- * LT/RT have no word bit: they are the analog trigger bytes (out[6]/out[7]). */
-#define BIT_MENU  0x0010u
-#define BIT_VIEW  0x0020u
-#define BIT_L1    0x0100u
-#define BIT_R1    0x0200u
-#define BIT_A     0x1000u
-#define BIT_B     0x2000u
-#define BIT_X     0x4000u
-#define BIT_Y     0x8000u
-
-#define MAX_FINGERS 10
-static struct {
-    SDL_FingerID id;
-    int zone;
-    float x0, y0;      /* stick origin; unused for buttons */
-    float x, y;
-} g_f[MAX_FINGERS];
-
-static _Atomic uint16_t g_buttons;
-static _Atomic int16_t g_axis0, g_axis1;
-static _Atomic uint8_t g_lt, g_rt;
-static int g_seen_touch;
-
-/* Pixel geometry, refreshed each draw (int writes are atomic on arm64). */
+/* Pixel geometry, refreshed each draw. */
 static int g_dw = 1280, g_dh = 720;
 
 static float px(float nx) { return nx * (float)g_dw; }
@@ -75,88 +44,190 @@ static float unit(void) {
     return m > 0 ? m : 1.0f;
 }
 
+/* ---- zones ---------------------------------------------------------------
+ * Z_NONE = 0 so a zero-initialised slot is empty. */
+#define MAX_FINGERS 10
+enum {
+    Z_NONE = 0,
+    Z_LSTICK, Z_RSTICK,
+    Z_ESC, Z_R, Z_SPACE, Z_E, Z_Q, Z_LALT, Z_TAB, Z_ENTER,
+};
+
+/* Normalised-zone centres (0..1) and radii, matching the sketch. */
 static void zone_center(int zone, float *cx, float *cy, float *r) {
     float m = unit();
     switch (zone) {
-    case Z_Y:     *cx = px(0.82f);          *cy = py(0.66f) - m * 0.135f; break;
-    case Z_X:     *cx = px(0.82f) - m * 0.135f; *cy = py(0.66f);          break;
-    case Z_B:     *cx = px(0.82f) + m * 0.135f; *cy = py(0.66f);          break;
-    case Z_A:     *cx = px(0.82f);          *cy = py(0.66f) + m * 0.135f; break;
-    case Z_LB:    *cx = px(0.08f);          *cy = py(0.10f);              break;
-    case Z_RB:    *cx = px(0.92f);          *cy = py(0.10f);              break;
-    case Z_LT:    *cx = px(0.08f);          *cy = py(0.245f);             break;
-    case Z_RT:    *cx = px(0.92f);          *cy = py(0.245f);             break;
-    case Z_MENU:  *cx = px(0.555f);         *cy = py(0.07f);              break;
-    case Z_VIEW:  *cx = px(0.445f);         *cy = py(0.07f);              break;
-    default:      *cx = px(0.18f);          *cy = py(0.66f);              break; /* stick home */
+    case Z_ESC:    *cx = px(0.05f); *cy = py(0.12f); *r = m * 0.050f; break;
+    case Z_R:      *cx = px(0.50f); *cy = py(0.12f); *r = m * 0.050f; break;
+    case Z_SPACE:  *cx = px(0.12f); *cy = py(0.28f); *r = m * 0.055f; break;
+    case Z_E:      *cx = px(0.22f); *cy = py(0.28f); *r = m * 0.050f; break;
+    case Z_Q:      *cx = px(0.65f); *cy = py(0.32f); *r = m * 0.050f; break;
+    case Z_LALT:   *cx = px(0.78f); *cy = py(0.32f); *r = m * 0.055f; break;
+    case Z_TAB:    *cx = px(0.45f); *cy = py(0.88f); *r = m * 0.050f; break;
+    case Z_ENTER:  *cx = px(0.55f); *cy = py(0.88f); *r = m * 0.055f; break;
+    case Z_LSTICK: *cx = px(0.15f); *cy = py(0.72f); *r = m * 0.130f; break;
+    case Z_RSTICK: *cx = px(0.85f); *cy = py(0.72f); *r = m * 0.130f; break;
+    default:       *cx = px(0.50f); *cy = py(0.50f); *r = m * 0.050f; break;
     }
-    *r = (zone == Z_STICK) ? m * 0.17f
-       : (zone == Z_MENU || zone == Z_VIEW) ? m * 0.055f
-       : (zone == Z_LB || zone == Z_RB || zone == Z_LT || zone == Z_RT) ? m * 0.085f
-       : m * 0.075f;
 }
 
 static int hit_zone(float nx, float ny) {
-    float x = px(nx), y = py(ny), m = unit();
-    static const int order[] = { Z_Y, Z_X, Z_B, Z_A, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
+    float x = px(nx), y = py(ny);
+    static const int order[] = {
+        Z_ESC, Z_R, Z_SPACE, Z_E, Z_Q, Z_LALT, Z_TAB, Z_ENTER,
+        Z_LSTICK, Z_RSTICK,
+    };
     for (unsigned i = 0; i < sizeof order / sizeof order[0]; ++i) {
         float cx, cy, r;
         zone_center(order[i], &cx, &cy, &r);
         float dx = x - cx, dy = y - cy;
         if (dx * dx + dy * dy <= r * r * 1.21f) return order[i];   /* 10% slop */
     }
-    /* Everything left of the diamond and below the shoulders is the stick:
-     * a touch starts it wherever the thumb lands, and drags from there. */
-    if (x < px(0.55f) && y > py(0.26f)) return Z_STICK;
+    /* Left half below the shoulders = left stick (dynamic origin). */
+    if (x < px(0.50f) && y > py(0.26f)) return Z_LSTICK;
+    /* Right half below the shoulders = right stick. */
+    if (x > px(0.50f) && y > py(0.26f)) return Z_RSTICK;
     return Z_NONE;
 }
 
-/* ---- published state ----------------------------------------------------- */
+/* ---- keyboard mapping ---------------------------------------------------- */
+
+static SDL_Scancode zone_scancode(int zone) {
+    switch (zone) {
+    case Z_ESC:   return SDL_SCANCODE_ESCAPE;
+    case Z_R:     return SDL_SCANCODE_R;
+    case Z_SPACE: return SDL_SCANCODE_SPACE;
+    case Z_E:     return SDL_SCANCODE_E;
+    case Z_Q:     return SDL_SCANCODE_Q;
+    case Z_LALT:  return SDL_SCANCODE_LALT;
+    case Z_TAB:   return SDL_SCANCODE_TAB;
+    case Z_ENTER: return SDL_SCANCODE_RETURN;
+    default:      return SDL_SCANCODE_UNKNOWN;
+    }
+}
+
+/* Left stick -> WASD (up, left, down, right). */
+static const SDL_Scancode g_lstick_keys[4] = {
+    SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D,
+};
+/* Right stick -> arrow keys. */
+static const SDL_Scancode g_rstick_keys[4] = {
+    SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT,
+};
+
+static void push_key(SDL_Scancode sc, int down) {
+    if (sc == SDL_SCANCODE_UNKNOWN) return;
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.keysym.scancode = sc;
+    e.key.repeat = 0;
+    SDL_PushEvent(&e);
+}
+
+/* ---- published state (for the overlay) ----------------------------------- */
+
+static struct {
+    SDL_FingerID id;
+    int zone;
+    float x0, y0;      /* stick origin */
+    float x, y;
+} g_f[MAX_FINGERS];
+
+static _Atomic uint16_t g_buttons;   /* bit per zone, for overlay highlight */
+static _Atomic int16_t g_axis0, g_axis1;
+static _Atomic uint8_t g_lt, g_rt;
+
+/* Track which stick-direction keys are currently held. */
+static int g_lstick_held[4];
+static int g_rstick_held[4];
+
+static int g_seen_touch;
+
+/* ---- publish ------------------------------------------------------------- */
 
 static void publish(void) {
     uint16_t w = 0;
     int sx = 0, sy = 0, lt = 0, rt = 0;
+    int lx = 0, ly = 0, rx = 0, ry = 0;   /* stick direction accumulators */
+
     for (int i = 0; i < MAX_FINGERS; ++i) {
         if (g_f[i].zone == Z_NONE) continue;
         switch (g_f[i].zone) {
-        case Z_A: w |= BIT_A; break;
-        case Z_B: w |= BIT_B; break;
-        case Z_X: w |= BIT_X; break;
-        case Z_Y: w |= BIT_Y; break;
-        case Z_LB: w |= BIT_L1; break;
-        case Z_RB: w |= BIT_R1; break;
-        case Z_MENU: w |= BIT_MENU; break;
-        case Z_VIEW: w |= BIT_VIEW; break;
-        case Z_LT: lt = 1; break;
-        case Z_RT: rt = 1; break;
-        case Z_STICK: {
-            float r;
-            float cx, cy;
-            zone_center(Z_STICK, &cx, &cy, &r);
-            (void)cx; (void)cy;
-            float m = unit();
-            float rnx = r / (float)(g_dw > 0 ? g_dw : 1);   /* radius in norm x */
+        case Z_ESC:   w |= 1u << Z_ESC;   break;
+        case Z_R:     w |= 1u << Z_R;     break;
+        case Z_SPACE: w |= 1u << Z_SPACE; break;
+        case Z_E:     w |= 1u << Z_E;     break;
+        case Z_Q:     w |= 1u << Z_Q;     break;
+        case Z_LALT:  w |= 1u << Z_LALT;  break;
+        case Z_TAB:   w |= 1u << Z_TAB;   break;
+        case Z_ENTER: w |= 1u << Z_ENTER; break;
+        case Z_LSTICK: {
+            float r; float cx, cy;
+            zone_center(Z_LSTICK, &cx, &cy, &r);
+            float rnx = r / (float)(g_dw > 0 ? g_dw : 1);
             float rny = r / (float)(g_dh > 0 ? g_dh : 1);
             float ax = (g_f[i].x - g_f[i].x0) / rnx;
             float ay = (g_f[i].y - g_f[i].y0) / rny;
-            (void)m;
-            /* Small dead zone so a resting thumb does not walk the player. */
             if (fabsf(ax) < 0.18f) ax = 0;
             if (fabsf(ay) < 0.18f) ay = 0;
-            if (ax > 1) ax = 1;
-            if (ax < -1) ax = -1;
-            if (ay > 1) ay = 1;
-            if (ay < -1) ay = -1;
+            if (ax > 1) ax = 1; if (ax < -1) ax = -1;
+            if (ay > 1) ay = 1; if (ay < -1) ay = -1;
+            lx = ax; ly = ay;
             sx = (int)(ax * 32767.0f);
-            /* s[] carries the XInput convention the pad path builds
-             * (isaac_native_pad_state inverts SDL's Y): + is up, - is down.
-             * A thumb dragging down the screen must therefore go negative. */
             sy = -(int)(ay * 32767.0f);
+            break;
+        }
+        case Z_RSTICK: {
+            float r; float cx, cy;
+            zone_center(Z_RSTICK, &cx, &cy, &r);
+            float rnx = r / (float)(g_dw > 0 ? g_dw : 1);
+            float rny = r / (float)(g_dh > 0 ? g_dh : 1);
+            float ax = (g_f[i].x - g_f[i].x0) / rnx;
+            float ay = (g_f[i].y - g_f[i].y0) / rny;
+            if (fabsf(ax) < 0.18f) ax = 0;
+            if (fabsf(ay) < 0.18f) ay = 0;
+            if (ax > 1) ax = 1; if (ax < -1) ax = -1;
+            if (ay > 1) ay = 1; if (ay < -1) ay = -1;
+            rx = ax; ry = ay;
             break;
         }
         default: break;
         }
     }
+
+    /* --- keyboard events for buttons --- */
+    static uint16_t prev_w;
+    uint16_t pressed = w & ~prev_w;
+    uint16_t released = prev_w & ~w;
+    for (int z = Z_ESC; z <= Z_ENTER; ++z) {
+        uint16_t bit = 1u << z;
+        if (pressed & bit)  push_key(zone_scancode(z), 1);
+        if (released & bit) push_key(zone_scancode(z), 0);
+    }
+    prev_w = w;
+
+    /* --- keyboard events for left stick (WASD) --- */
+    {
+        float th = 0.30f;
+        int cur[4] = { ly < -th, lx < -th, ly > th, lx > th };
+        for (int d = 0; d < 4; ++d) {
+            if (cur[d] && !g_lstick_held[d])  push_key(g_lstick_keys[d], 1);
+            if (!cur[d] && g_lstick_held[d])  push_key(g_lstick_keys[d], 0);
+            g_lstick_held[d] = cur[d];
+        }
+    }
+    /* --- keyboard events for right stick (arrows) --- */
+    {
+        float th = 0.30f;
+        int cur[4] = { ry < -th, rx < -th, ry > th, rx > th };
+        for (int d = 0; d < 4; ++d) {
+            if (cur[d] && !g_rstick_held[d])  push_key(g_rstick_keys[d], 1);
+            if (!cur[d] && g_rstick_held[d])  push_key(g_rstick_keys[d], 0);
+            g_rstick_held[d] = cur[d];
+        }
+    }
+
     atomic_store(&g_buttons, w);
     atomic_store(&g_axis0, (int16_t)sx);
     atomic_store(&g_axis1, (int16_t)sy);
@@ -180,14 +251,16 @@ int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4], uint8_t triggers[2]) 
 
 static void clear_all(void) {
     for (int i = 0; i < MAX_FINGERS; ++i) g_f[i].zone = Z_NONE;
+    /* Release all held stick keys. */
+    for (int d = 0; d < 4; ++d) {
+        if (g_lstick_held[d]) { push_key(g_lstick_keys[d], 0); g_lstick_held[d] = 0; }
+        if (g_rstick_held[d]) { push_key(g_rstick_keys[d], 0); g_rstick_held[d] = 0; }
+    }
     publish();
 }
 
 void isaac_touchpad_event(const SDL_Event *e) {
     if (!isaac_touchpad_enabled()) return;
-    /* A focus change or backgrounding can swallow the button-up: without
-     * this, a stale finger holds its zone forever (the phantom "held
-     * direction" that needs no thumb on the glass). */
     if (e->type == SDL_WINDOWEVENT) {
         if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
             e->window.event == SDL_WINDOWEVENT_MINIMIZED) clear_all();
@@ -198,11 +271,6 @@ void isaac_touchpad_event(const SDL_Event *e) {
         clear_all();
         return;
     }
-    /* SDL synthesizes mouse events from touches by default: accept the mouse
-     * only on devices without a touchscreen, or one tap counts twice. Once a
-     * real finger has ever been seen, the mouse channel is dead weight -- on
-     * desktop-style setups (emulators with a hovering cursor) it is also the
-     * classic source of a ghost-stuck stick. */
     if (e->type == SDL_FINGERDOWN || e->type == SDL_FINGERUP || e->type == SDL_FINGERMOTION)
         g_seen_touch = 1;
     if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP ||
@@ -222,17 +290,12 @@ void isaac_touchpad_event(const SDL_Event *e) {
         if (e->button.button != SDL_BUTTON_LEFT) return;
         id = -1; x = (float)e->button.x / (float)g_dw; y = (float)e->button.y / (float)g_dh; up = 1; break;
     case SDL_MOUSEMOTION:
-        /* Hover moves must not drag the virtual stick: only motion with the
-         * button held counts. Otherwise a lost button-up leaves the stick
-         * glued to the hover point, which reads as a held direction. */
         if (!(e->motion.state & 1)) return;
         id = -1; x = (float)e->motion.x / (float)g_dw; y = (float)e->motion.y / (float)g_dh; move = 1; break;
     default: return;
     }
-    if (x < 0) x = 0;
-    if (x > 1) x = 1;
-    if (y < 0) y = 0;
-    if (y > 1) y = 1;
+    if (x < 0) x = 0; if (x > 1) x = 1;
+    if (y < 0) y = 0; if (y > 1) y = 1;
 
     int slot = -1;
     for (int i = 0; i < MAX_FINGERS; ++i) {
@@ -240,7 +303,7 @@ void isaac_touchpad_event(const SDL_Event *e) {
     }
 
     if (down) {
-        if (slot >= 0) return;                    /* duplicate down */
+        if (slot >= 0) return;
         for (int i = 0; i < MAX_FINGERS; ++i) {
             if (g_f[i].zone == Z_NONE) { slot = i; break; }
         }
@@ -262,38 +325,28 @@ void isaac_touchpad_event(const SDL_Event *e) {
 
 /* ---- overlay (render thread) --------------------------------------------- */
 
-/* 5x7 bitmap font for the button labels: one glyph is 5 column bytes,
- * bit 0 = top row. Only the characters the overlay prints. */
+/* 5x7 bitmap font.  Each glyph is 5 column bytes, bit 0 = top row. */
 static const unsigned char *glyph5x7(char c) {
     static const unsigned char A[5] = {0x7E, 0x09, 0x09, 0x09, 0x7E};
     static const unsigned char B[5] = {0x7F, 0x49, 0x49, 0x49, 0x36};
-    static const unsigned char X[5] = {0x63, 0x14, 0x08, 0x14, 0x63};
-    static const unsigned char Y[5] = {0x03, 0x04, 0x78, 0x04, 0x03};
+    static const unsigned char C[5] = {0x7E, 0x11, 0x11, 0x11, 0x11};
+    static const unsigned char E[5] = {0x7F, 0x49, 0x49, 0x49, 0x41};
     static const unsigned char L[5] = {0x7F, 0x40, 0x40, 0x40, 0x40};
+    static const unsigned char N[5] = {0x7F, 0x04, 0x08, 0x10, 0x7F};
+    static const unsigned char P[5] = {0x7F, 0x09, 0x09, 0x09, 0x06};
+    static const unsigned char Q[5] = {0x7E, 0x11, 0x11, 0x11, 0x7E};
     static const unsigned char R[5] = {0x7F, 0x19, 0x29, 0x49, 0x06};
-    static const unsigned char S[5] = {0x26, 0x49, 0x49, 0x49, 0x30};
+    static const unsigned char S[5] = {0x26, 0x49, 0x49, 0x49, 0x32};
     static const unsigned char T[5] = {0x01, 0x01, 0x7F, 0x01, 0x01};
-    static const unsigned char D1[5] = {0x00, 0x42, 0x7F, 0x40, 0x00};
-    static const unsigned char MINUS[5] = {0x00, 0x08, 0x08, 0x08, 0x00};
-    static const unsigned char PLUS[5] = {0x08, 0x08, 0x7F, 0x08, 0x08};
     switch (c) {
-    case 'A': return A;
-    case 'B': return B;
-    case 'X': return X;
-    case 'Y': return Y;
-    case 'L': return L;
-    case 'R': return R;
-    case 'S': return S;
-    case 'T': return T;
-    case '1': return D1;
-    case '-': return MINUS;
-    case '+': return PLUS;
+    case 'A': return A; case 'B': return B; case 'C': return C;
+    case 'E': return E; case 'L': return L; case 'N': return N;
+    case 'P': return P; case 'Q': return Q; case 'R': return R;
+    case 'S': return S; case 'T': return T;
     default:  return NULL;
     }
 }
 
-/* A label as one batch of pixel quads (GL_TRIANGLES, 6 vertices each),
- * centred on (cx, cy). Returns the number of floats written. */
 static int label(float *dst, float cx, float cy, int scale, const char *s,
                  float cr, float cg, float cb, float ca) {
     int len = (int)strlen(s);
@@ -341,7 +394,6 @@ static GLuint compile(GLenum type, const char *src) {
 }
 
 static void gl_setup(void) {
-    /* a_pos arrives in pixels; u_vp maps them to clip space (y down -> up). */
     static const char *VS =
         "#version 300 es\n"
         "in vec2 a_pos;\n"
@@ -370,10 +422,6 @@ static void gl_setup(void) {
     g_a_col = glGetAttribLocation(g_prog, "a_col");
     g_u_vp = glGetUniformLocation(g_prog, "u_vp");
     glGenBuffers(1, &g_vbo);
-    /* The overlay draws between the game's frames: it must not touch the
-     * VAO the game leaves bound -- rewriting its attrib pointers garbles the
-     * next frame (that is the screen corruption this fixed). The overlay
-     * owns one VAO and restores whatever was bound after. */
     glGenVertexArrays(1, &g_vao);
     glBindVertexArray(g_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
@@ -386,7 +434,6 @@ static void gl_setup(void) {
     fprintf(stderr, "[native][touchpad] overlay ready\n");
 }
 
-/* A filled circle as a triangle fan: centre then n+1 rim vertices. */
 static int fan(float *dst, float cx, float cy, float r, float cr, float cg,
                float cb, float ca, int n) {
     int k = 0;
@@ -406,21 +453,18 @@ void isaac_touchpad_draw(int dw, int dh) {
     g_dh = dh;
 
     static float buf[16384];
-    int counts[24], first[24], nfan = 0, k = 0;
+    int counts[32], first[32], nfan = 0, k = 0;
     uint16_t buttons = atomic_load(&g_buttons);
-    uint8_t lt = atomic_load(&g_lt), rt = atomic_load(&g_rt);
-    static const int zones[] = { Z_A, Z_B, Z_X, Z_Y, Z_LB, Z_RB, Z_LT, Z_RT, Z_MENU, Z_VIEW };
-    static const uint16_t bits[] = { BIT_A, BIT_B, BIT_X, BIT_Y, BIT_L1, BIT_R1, 0, 0, BIT_MENU, BIT_VIEW };
-    static const char *names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "+", "-" };
 
-    for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
+    /* Buttons: small discs with labels. */
+    struct { int zone; const char *label; } btns[] = {
+        { Z_ESC, "ESC" }, { Z_R, "R" }, { Z_SPACE, "SPC" }, { Z_E, "E" },
+        { Z_Q, "Q" }, { Z_LALT, "ALT" }, { Z_TAB, "TAB" }, { Z_ENTER, "ENT" },
+    };
+    for (unsigned i = 0; i < sizeof btns / sizeof btns[0]; ++i) {
         float cx, cy, r;
-        zone_center(zones[i], &cx, &cy, &r);
-        int on = zones[i] == Z_LT ? lt != 0
-               : zones[i] == Z_RT ? rt != 0
-               : (buttons & bits[i]) != 0;
-        /* A dark rim under the fill: the disc reads on light scenes too
-         * (the intro's white paper swallowed the plain white disc). */
+        zone_center(btns[i].zone, &cx, &cy, &r);
+        int on = (buttons & (1u << btns[i].zone)) != 0;
         first[nfan] = k / 6;
         k += fan(&buf[k], cx, cy, r * 1.12f, 0.0f, 0.0f, 0.0f, 0.25f, 22);
         counts[nfan++] = 24;
@@ -430,49 +474,52 @@ void isaac_touchpad_draw(int dw, int dh) {
         counts[nfan++] = 24;
     }
 
-    /* The stick: base ring at home or at the thumb origin, knob at the
-     * thumb (clamped to the radius). The active thumb always wins. */
-    int stick = -1;
-    for (int i = 0; i < MAX_FINGERS; ++i) {
-        if (g_f[i].zone == Z_STICK) { stick = i; break; }
-    }
-    float hx, hy, hr;
-    zone_center(Z_STICK, &hx, &hy, &hr);
-    float ox = hx, oy = hy, kx = hx, ky = hy;
-    if (stick >= 0) {
-        ox = px(g_f[stick].x0);
-        oy = py(g_f[stick].y0);
-        kx = px(g_f[stick].x);
-        ky = py(g_f[stick].y);
-        float dx = kx - ox, dy = ky - oy;
-        float d = sqrtf(dx * dx + dy * dy);
-        if (d > hr && d > 0.001f) { kx = ox + dx / d * hr; ky = oy + dy / d * hr; }
-    }
-    first[nfan] = k / 6;
-    k += fan(&buf[k], ox, oy, hr, 1.0f, 1.0f, 1.0f, 0.12f, 24);
-    counts[nfan++] = 26;
-    first[nfan] = k / 6;
-    k += fan(&buf[k], kx, ky, hr * 0.42f, 1.0f, 1.0f, 1.0f, stick >= 0 ? 0.45f : 0.22f, 20);
-    counts[nfan++] = 22;
-
-    /* Labels: one GL_TRIANGLES batch of pixel quads over the discs. */
-    int lab_first = k / 6;
-    for (unsigned i = 0; i < sizeof zones / sizeof zones[0]; ++i) {
+    /* Joysticks: base ring + knob. */
+    struct { int zone; const char *label; } sticks[] = {
+        { Z_LSTICK, "WASD" }, { Z_RSTICK, "ARROWS" },
+    };
+    for (unsigned i = 0; i < sizeof sticks / sizeof sticks[0]; ++i) {
         float cx, cy, r;
-        zone_center(zones[i], &cx, &cy, &r);
-        int len = (int)strlen(names[i]);
-        int scale = len <= 1 ? (int)(r * 0.16f)
-                 : len == 2 ? (int)(r * 0.11f)
-                 : (int)(r * 0.065f);
+        zone_center(sticks[i].zone, &cx, &cy, &r);
+        first[nfan] = k / 6;
+        k += fan(&buf[k], cx, cy, r, 1.0f, 1.0f, 1.0f, 0.12f, 24);
+        counts[nfan++] = 26;
+        /* Find active finger for knob position. */
+        float kx = cx, ky = cy;
+        for (int f = 0; f < MAX_FINGERS; ++f) {
+            if (g_f[f].zone == sticks[i].zone) {
+                kx = px(g_f[f].x); ky = py(g_f[f].y);
+                float dx = kx - cx, dy = ky - cy;
+                float d = sqrtf(dx * dx + dy * dy);
+                if (d > r && d > 0.001f) { kx = cx + dx / d * r; ky = cy + dy / d * r; }
+                break;
+            }
+        }
+        first[nfan] = k / 6;
+        k += fan(&buf[k], kx, ky, r * 0.42f, 1.0f, 1.0f, 1.0f, 0.40f, 20);
+        counts[nfan++] = 22;
+    }
+
+    /* Labels. */
+    int lab_first = k / 6;
+    for (unsigned i = 0; i < sizeof btns / sizeof btns[0]; ++i) {
+        float cx, cy, r;
+        zone_center(btns[i].zone, &cx, &cy, &r);
+        int len = (int)strlen(btns[i].label);
+        int scale = len <= 1 ? (int)(r * 0.16f) : len == 2 ? (int)(r * 0.11f) : (int)(r * 0.065f);
         if (scale < 2) scale = 2;
-        k += label(&buf[k], cx, cy, scale, names[i], 0.0f, 0.0f, 0.0f, 0.85f);
+        k += label(&buf[k], cx, cy, scale, btns[i].label, 0.0f, 0.0f, 0.0f, 0.85f);
+    }
+    for (unsigned i = 0; i < sizeof sticks / sizeof sticks[0]; ++i) {
+        float cx, cy, r;
+        zone_center(sticks[i].zone, &cx, &cy, &r);
+        int scale = (int)(r * 0.08f);
+        if (scale < 2) scale = 2;
+        k += label(&buf[k], cx, cy, scale, sticks[i].label, 0.0f, 0.0f, 0.0f, 0.55f);
     }
     int lab_count = k / 6 - lab_first;
 
-    /* Save the game's GL state: it renders 2D with depth test off and a
-     * stale depth buffer, so leaving GL_DEPTH_TEST enabled drops its
-     * fragments (the chunky holes in the title art). Restore everything
-     * the overlay touches. */
+    /* Save GL state. */
     GLint prev_prog = 0, prev_vao = 0, prev_buf = 0;
     GLint prev_blend_src = 0, prev_blend_dst = 0, prev_blend_src_a = 0, prev_blend_dst_a = 0;
     GLint prev_view[4] = { 0, 0, 0, 0 };
@@ -488,7 +535,7 @@ void isaac_touchpad_draw(int dw, int dh) {
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &prev_blend_src_a);
     glGetIntegerv(GL_BLEND_DST_ALPHA, &prev_blend_dst_a);
 
-    if (!g_prog) gl_setup();       /* inside the guard: its binds get restored */
+    if (!g_prog) gl_setup();
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
