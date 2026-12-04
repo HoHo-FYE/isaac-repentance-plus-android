@@ -41,18 +41,16 @@ int SDL_main(int argc, char *argv[]) {
     snprintf(guest, sizeof guest, "%s/guest", base);
     snprintf(saves, sizeof saves, "%s/saves", base);
     snprintf(shots, sizeof shots, "%s/shots", base);
-    /* Mods live in the shared Download/isaac-mods: a file manager drops
-     * folders there and "All files access" (MANAGE_EXTERNAL_STORAGE) lets the
-     * game read them even when owned by the file manager -- the app-specific
-     * dir is stricter: foreign-owned nodes stay unreadable there. */
-    snprintf(mods, sizeof mods, "%s/isaac-mods",
-             "/storage/emulated/0/Download");
+    /* Mods live in the app's own Android/media/ directory: visible to file
+     * managers without All-files access, and foreign-owned nodes stay
+     * readable (unlike Android/data/). */
+    snprintf(mods, sizeof mods, "/storage/emulated/0/Android/media/com.isaacrebirth.port/mods");
     snprintf(pad, sizeof pad, "%s/gamecontrollerdb.txt", base);
     snprintf(crash, sizeof crash, "%s/crash.txt", base);
     snprintf(logfile, sizeof logfile, "%s/log.txt", base);
     mkdir(saves, 0755);
     mkdir(shots, 0755);
-    mkdir("/storage/emulated/0/Download", 0755);
+    mkdir("/storage/emulated/0/Android/media/com.isaacrebirth.port", 0755);
     mkdir(mods, 0755);
 
     /* The [native] diagnostics go to stdout/stderr, which Android discards.
