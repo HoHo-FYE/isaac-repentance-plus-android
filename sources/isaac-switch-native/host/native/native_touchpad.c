@@ -641,27 +641,28 @@ void isaac_touchpad_draw(int dw, int dh) {
     }
     int lab_count = k / 6 - lab_first;
 
-    /* FPS / frame-time overlay, top-right corner. */
+    /* FPS / frame-time overlay, top-right corner, horizontal layout. */
     int fps_first = k / 6;
     {
-        char str_fps[32], str_ft[32];
-        snprintf(str_fps, sizeof str_fps, "%.0f FPS", g_fps.fps_ema);
-        snprintf(str_ft,  sizeof str_ft,  "%.1f MS", g_fps.ft_ema);
-        int scale = 2;
-        float rx = (float)dw - 60.0f;
-        float ry = 30.0f;
-        float bgw = 72.0f, bgh = 24.0f;
+        char str[48];
+        snprintf(str, sizeof str, "%.0f FPS  %.1f MS", g_fps.fps_ema, g_fps.ft_ema);
+        int scale = 3;
+        float rx = (float)dw - 100.0f;
+        float ry = 50.0f;
+        int len = (int)strlen(str);
+        float tw = (float)(len * 6 - 1) * (float)scale;
+        float bgw = tw + 12.0f, bgh = 7.0f * scale + 8.0f;
         float bgx = rx - bgw, bgy = ry;
         float qv[4][2] = {{bgx,bgy},{bgx+bgw,bgy},{bgx+bgw,bgy+bgh},{bgx,bgy+bgh}};
         int qi[6] = {0,1,2, 0,2,3};
         for (int t = 0; t < 6; ++t) {
             buf[k++] = qv[qi[t]][0]; buf[k++] = qv[qi[t]][1];
-            buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.65f;
+            buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.60f;
         }
-        k += label_right(&buf[k], rx - 4.0f, ry + 5.0f, scale, str_fps,
-                         0.2f, 1.0f, 0.2f, 1.0f);
-        k += label_right(&buf[k], rx - 4.0f, ry + 15.0f, scale, str_ft,
-                         0.2f, 0.8f, 1.0f, 1.0f);
+        /* FPS number green, "FPS" white, time cyan -- but label() takes one colour
+         * for the whole string, so just use a bright green. */
+        k += label(&buf[k], bgx + bgw * 0.5f, ry + bgh * 0.5f, scale, str,
+                   0.25f, 1.0f, 0.25f, 1.0f);
     }
     int fps_count = k / 6 - fps_first;
 
