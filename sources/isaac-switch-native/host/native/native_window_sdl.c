@@ -409,15 +409,12 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
                     /* dev_entry is the controller object (this) */
                     isaac_w32(dev_entry + 0x20, mask);         /* low 32 bits  */
                     isaac_w32(dev_entry + 0x24, 0);            /* high 32 bits */
-                    {   /* this[8] |= 0x20: TranslateButton passthrough */
-                        uint32_t flags = isaac_r32(dev_entry + 8);
-                        isaac_w32(dev_entry + 8, flags | 0x20);
+                    {   /* this[8] |= 0x20: TranslateButton passthrough.
+                         * Write only the low 16 bits; the next WORD is
+                         * controller[0xa] and must not be touched. */
+                        uint32_t w8 = isaac_r32(dev_entry + 8);
+                        isaac_w32(dev_entry + 8, (w8 & 0xFFFF0000u) | ((w8 | 0x20) & 0xFFFFu));
                     }
-                    /* IsButtonPressed(4, 0) maps ControllerIndex 0 -> -2 and
-                     * the lookup compares controller[0xc] with that value.
-                     * The constructor stores a counter (0,1,2,...) there, so
-                     * the lookup never matches.  Store -2 as well. */
-                    isaac_w32(dev_entry + 0x0c, 0xfffffffeu);
                 }
             }
         }
