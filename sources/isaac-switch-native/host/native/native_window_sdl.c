@@ -160,6 +160,17 @@ static void js_open(int device_index) {
         g_js = NULL;
         return;
     }
+    /* A pad always has at least one stick or hat; a device with only buttons
+     * (uinput-xiaomi, virtual IR remotes, …) is not a gamepad. */
+    if (SDL_JoystickNumAxes(g_js) == 0 && SDL_JoystickNumHats(g_js) == 0) {
+        fprintf(stderr, "[native][sdl] joystick %d skipped: \"%s\" has %d buttons "
+                        "but no axes or hats -- not a pad\n",
+                device_index, SDL_JoystickName(g_js),
+                SDL_JoystickNumButtons(g_js));
+        SDL_JoystickClose(g_js);
+        g_js = NULL;
+        return;
+    }
     g_js_id = SDL_JoystickInstanceID(g_js);
     fprintf(stderr, "[native][sdl] joystick (no mapping, raw): \"%s\", %d buttons, "
                     "%d axes, %d hats\n", SDL_JoystickName(g_js),
