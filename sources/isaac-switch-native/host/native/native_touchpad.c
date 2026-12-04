@@ -109,7 +109,7 @@ static int hit_zone(float nx, float ny) {
         float dx = x - cx, dy = y - cy;
         if (dx * dx + dy * dy <= r * r * 1.21f) return order[i];   /* 10% slop */
     }
-    /* Left half below the shoulders = left stick (dynamic origin). */
+    /* Left half below the shoulders = left stick. */
     if (x < px(0.50f) && y > py(0.26f)) return Z_LSTICK;
     /* Right half below the shoulders = right stick. */
     if (x > px(0.50f) && y > py(0.26f)) return Z_RSTICK;
@@ -132,11 +132,10 @@ static SDL_Scancode zone_scancode(int zone) {
     }
 }
 
-/* Left stick -> W/Q/S/D (up, left, down, right). */
+/* Left stick -> WASD.  Right stick -> arrow keys. */
 static const SDL_Scancode g_lstick_keys[4] = {
-    SDL_SCANCODE_W, SDL_SCANCODE_Q, SDL_SCANCODE_S, SDL_SCANCODE_D,
+    SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D,
 };
-/* Right stick -> arrow keys. */
 static const SDL_Scancode g_rstick_keys[4] = {
     SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT,
 };
@@ -174,7 +173,7 @@ static int g_seen_touch;
 static void publish(void) {
     uint16_t w = 0;
     int sx = 0, sy = 0, lt = 0, rt = 0;
-    int lx = 0, ly = 0, rx = 0, ry = 0;   /* stick direction accumulators */
+    int lx = 0, ly = 0, rx = 0, ry = 0;
 
     for (int i = 0; i < MAX_FINGERS; ++i) {
         if (g_f[i].zone == Z_NONE) continue;
@@ -276,7 +275,6 @@ int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4], uint8_t triggers[2]) 
 
 static void clear_all(void) {
     for (int i = 0; i < MAX_FINGERS; ++i) g_f[i].zone = Z_NONE;
-    /* Release all held stick keys. */
     for (int d = 0; d < 4; ++d) {
         if (g_lstick_held[d]) { push_key(g_lstick_keys[d], 0); g_lstick_held[d] = 0; }
         if (g_rstick_held[d]) { push_key(g_rstick_keys[d], 0); g_rstick_held[d] = 0; }
@@ -499,30 +497,29 @@ void isaac_touchpad_draw(int dw, int dh) {
         counts[nfan++] = 24;
     }
 
-    /* Joysticks: base ring + knob. */
-    struct { int zone; const char *label; } sticks[] = {
-        { Z_LSTICK, "WQSD" }, { Z_RSTICK, "ARROWS" },
-    };
-    for (unsigned i = 0; i < sizeof sticks / sizeof sticks[0]; ++i) {
-        float cx, cy, r;
-        zone_center(sticks[i].zone, &cx, &cy, &r);
-        first[nfan] = k / 6;
-        k += fan(&buf[k], cx, cy, r, 1.0f, 1.0f, 1.0f, 0.12f, 24);
-        counts[nfan++] = 26;
-        /* Find active finger for knob position. */
-        float kx = cx, ky = cy;
-        for (int f = 0; f < MAX_FINGERS; ++f) {
-            if (g_f[f].zone == sticks[i].zone) {
-                kx = px(g_f[f].x); ky = py(g_f[f].y);
-                float dx = kx - cx, dy = ky - cy;
-                float d = sqrtf(dx * dx + dy * dy);
-                if (d > r && d > 0.001f) { kx = cx + dx / d * r; ky = cy + dy / d * r; }
-                break;
+    /* Sticks: base ring + knob (no label). */
+    {
+        int stick_zones[2] = { Z_LSTICK, Z_RSTICK };
+        for (int si = 0; si < 2; ++si) {
+            float cx, cy, r;
+            zone_center(stick_zones[si], &cx, &cy, &r);
+            first[nfan] = k / 6;
+            k += fan(&buf[k], cx, cy, r, 1.0f, 1.0f, 1.0f, 0.12f, 24);
+            counts[nfan++] = 26;
+            float kx = cx, ky = cy;
+            for (int f = 0; f < MAX_FINGERS; ++f) {
+                if (g_f[f].zone == stick_zones[si]) {
+                    kx = px(g_f[f].x); ky = py(g_f[f].y);
+                    float dx = kx - cx, dy = ky - cy;
+                    float d = sqrtf(dx * dx + dy * dy);
+                    if (d > r && d > 0.001f) { kx = cx + dx / d * r; ky = cy + dy / d * r; }
+                    break;
+                }
             }
+            first[nfan] = k / 6;
+            k += fan(&buf[k], kx, ky, r * 0.42f, 1.0f, 1.0f, 1.0f, 0.40f, 20);
+            counts[nfan++] = 22;
         }
-        first[nfan] = k / 6;
-        k += fan(&buf[k], kx, ky, r * 0.42f, 1.0f, 1.0f, 1.0f, 0.40f, 20);
-        counts[nfan++] = 22;
     }
 
     /* Labels. */
@@ -534,13 +531,6 @@ void isaac_touchpad_draw(int dw, int dh) {
         int scale = len <= 1 ? (int)(r * 0.16f) : len == 2 ? (int)(r * 0.11f) : (int)(r * 0.065f);
         if (scale < 2) scale = 2;
         k += label(&buf[k], cx, cy, scale, btns[i].label, 0.0f, 0.0f, 0.0f, 0.85f);
-    }
-    for (unsigned i = 0; i < sizeof sticks / sizeof sticks[0]; ++i) {
-        float cx, cy, r;
-        zone_center(sticks[i].zone, &cx, &cy, &r);
-        int scale = (int)(r * 0.08f);
-        if (scale < 2) scale = 2;
-        k += label(&buf[k], cx, cy, scale, sticks[i].label, 0.0f, 0.0f, 0.0f, 0.55f);
     }
     int lab_count = k / 6 - lab_first;
 
