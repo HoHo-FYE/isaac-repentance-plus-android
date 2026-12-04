@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Direct keyboard injection: avoids the SDL event queue (re-entrancy issues
  * on some emulator runtimes).  isaac_input_key pushes WM_KEYDOWN/WM_KEYUP
@@ -375,19 +376,59 @@ static const unsigned char *glyph5x7(char c) {
     static const unsigned char A[5] = {0x7E, 0x09, 0x09, 0x09, 0x7E};
     static const unsigned char B[5] = {0x7F, 0x49, 0x49, 0x49, 0x36};
     static const unsigned char C[5] = {0x7E, 0x11, 0x11, 0x11, 0x11};
+    static const unsigned char D[5] = {0x7F, 0x41, 0x41, 0x41, 0x3E};
     static const unsigned char E[5] = {0x7F, 0x49, 0x49, 0x49, 0x41};
+    static const unsigned char F[5] = {0x7F, 0x09, 0x09, 0x09, 0x01};
+    static const unsigned char G[5] = {0x7E, 0x41, 0x41, 0x51, 0x73};
+    static const unsigned char H[5] = {0x7F, 0x08, 0x08, 0x08, 0x7F};
+    static const unsigned char I[5] = {0x00, 0x41, 0x7F, 0x41, 0x00};
+    static const unsigned char J[5] = {0x20, 0x40, 0x41, 0x3F, 0x01};
+    static const unsigned char K[5] = {0x7F, 0x08, 0x14, 0x22, 0x41};
     static const unsigned char L[5] = {0x7F, 0x40, 0x40, 0x40, 0x40};
+    static const unsigned char M[5] = {0x7F, 0x02, 0x04, 0x02, 0x7F};
     static const unsigned char N[5] = {0x7F, 0x04, 0x08, 0x10, 0x7F};
+    static const unsigned char O[5] = {0x7E, 0x41, 0x41, 0x41, 0x7E};
     static const unsigned char P[5] = {0x7F, 0x09, 0x09, 0x09, 0x06};
     static const unsigned char Q[5] = {0x7E, 0x41, 0x41, 0x51, 0x3E};
     static const unsigned char R[5] = {0x7F, 0x19, 0x29, 0x49, 0x06};
     static const unsigned char S[5] = {0x26, 0x49, 0x49, 0x49, 0x32};
     static const unsigned char T[5] = {0x01, 0x01, 0x7F, 0x01, 0x01};
+    static const unsigned char U[5] = {0x3F, 0x40, 0x40, 0x40, 0x3F};
+    static const unsigned char V[5] = {0x1F, 0x20, 0x40, 0x20, 0x1F};
+    static const unsigned char W[5] = {0x7F, 0x20, 0x10, 0x20, 0x7F};
+    static const unsigned char X[5] = {0x63, 0x14, 0x08, 0x14, 0x63};
+    static const unsigned char Y[5] = {0x03, 0x04, 0x78, 0x04, 0x03};
+    static const unsigned char Z[5] = {0x61, 0x51, 0x49, 0x45, 0x43};
+    static const unsigned char N0[5] = {0x3E, 0x51, 0x49, 0x45, 0x3E};
+    static const unsigned char N1[5] = {0x00, 0x42, 0x7F, 0x40, 0x00};
+    static const unsigned char N2[5] = {0x42, 0x61, 0x51, 0x49, 0x46};
+    static const unsigned char N3[5] = {0x21, 0x41, 0x45, 0x4B, 0x31};
+    static const unsigned char N4[5] = {0x18, 0x14, 0x12, 0x7F, 0x10};
+    static const unsigned char N5[5] = {0x27, 0x45, 0x45, 0x45, 0x39};
+    static const unsigned char N6[5] = {0x3C, 0x4A, 0x49, 0x49, 0x30};
+    static const unsigned char N7[5] = {0x01, 0x71, 0x09, 0x05, 0x03};
+    static const unsigned char N8[5] = {0x36, 0x49, 0x49, 0x49, 0x36};
+    static const unsigned char N9[5] = {0x06, 0x49, 0x49, 0x29, 0x1E};
+    static const unsigned char DOT[5] = {0x00, 0x60, 0x60, 0x00, 0x00};
+    static const unsigned char COL[5] = {0x00, 0x36, 0x36, 0x00, 0x00};
+    static const unsigned char DASH[5] = {0x08, 0x08, 0x08, 0x08, 0x08};
+    static const unsigned char SPC[5] = {0x00, 0x00, 0x00, 0x00, 0x00};
     switch (c) {
     case 'A': return A; case 'B': return B; case 'C': return C;
-    case 'E': return E; case 'L': return L; case 'N': return N;
+    case 'D': return D; case 'E': return E; case 'F': return F;
+    case 'G': return G; case 'H': return H; case 'I': return I;
+    case 'J': return J; case 'K': return K; case 'L': return L;
+    case 'M': return M; case 'N': return N; case 'O': return O;
     case 'P': return P; case 'Q': return Q; case 'R': return R;
-    case 'S': return S; case 'T': return T;
+    case 'S': return S; case 'T': return T; case 'U': return U;
+    case 'V': return V; case 'W': return W; case 'X': return X;
+    case 'Y': return Y; case 'Z': return Z;
+    case '0': return N0; case '1': return N1; case '2': return N2;
+    case '3': return N3; case '4': return N4; case '5': return N5;
+    case '6': return N6; case '7': return N7; case '8': return N8;
+    case '9': return N9;
+    case '.': return DOT; case ':': return COL; case '-': return DASH;
+    case ' ': return SPC;
     default:  return NULL;
     }
 }
@@ -492,10 +533,53 @@ static int fan(float *dst, float cx, float cy, float r, float cr, float cg,
     return k;
 }
 
+/* ---- FPS / frame-time counter --------------------------------------------- */
+
+static struct {
+    uint64_t last_ns;
+    float    fps_ema, ft_ema;      /* smoothed values */
+    uint64_t frame_count;
+} g_fps;
+
+static uint64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void fps_update(void) {
+    uint64_t t = now_ns();
+    if (g_fps.last_ns) {
+        float dt = (float)(t - g_fps.last_ns) * 1e-9f;
+        if (dt > 0.0001f && dt < 1.0f) {
+            float inst_fps = 1.0f / dt;
+            float inst_ft  = dt * 1000.0f;   /* ms */
+            if (g_fps.frame_count < 10) {    /* bootstrap */
+                g_fps.fps_ema = inst_fps;
+                g_fps.ft_ema = inst_ft;
+            } else {
+                g_fps.fps_ema += (inst_fps - g_fps.fps_ema) * 0.08f;
+                g_fps.ft_ema  += (inst_ft  - g_fps.ft_ema)  * 0.08f;
+            }
+            ++g_fps.frame_count;
+        }
+    }
+    g_fps.last_ns = t;
+}
+
+/* Right-aligned label helper (the existing label() centres). */
+static int label_right(float *dst, float right_x, float cy, int scale,
+                       const char *s, float cr, float cg, float cb, float ca) {
+    int len = (int)strlen(s);
+    float w = (float)(len * 6 - 1) * (float)scale;
+    return label(dst, right_x - w * 0.5f, cy, scale, s, cr, cg, cb, ca);
+}
+
 void isaac_touchpad_draw(int dw, int dh) {
     if (!isaac_touchpad_enabled() || dw <= 0 || dh <= 0) return;
     g_dw = dw;
     g_dh = dh;
+    fps_update();
 
     static float buf[65536];
     int counts[32], first[32], nfan = 0, k = 0;
@@ -556,6 +640,48 @@ void isaac_touchpad_draw(int dw, int dh) {
         k += label(&buf[k], cx, cy, scale, btns[i].label, 0.0f, 0.0f, 0.0f, 0.85f);
     }
     int lab_count = k / 6 - lab_first;
+
+    /* FPS / frame-time overlay, top-right corner. */
+    {
+        char buf_fps[32], buf_ft[32];
+        snprintf(buf_fps, sizeof buf_fps, "FPS %.0f", g_fps.fps_ema);
+        snprintf(buf_ft,  sizeof buf_ft,  "%.1f MS", g_fps.ft_ema);
+        float m = unit();
+        int scale = (int)(m * 0.018f);
+        if (scale < 2) scale = 2;
+        float rh = 10.0f * (float)scale;
+        float rx = (float)dw - 8.0f * (float)scale;
+        /* semi-transparent background */
+        float bgx = (float)dw - 46.0f * (float)scale;
+        float bgy = 4.0f * (float)scale;
+        float bgw = 42.0f * (float)scale, bgh = rh * 2 + 4.0f * (float)scale;
+        int bg_first = k / 6;
+        k += fan(&buf[k], bgx + bgw * 0.5f, bgy + bgh * 0.5f,
+                 bgw > bgh ? bgw * 0.71f : bgh * 0.71f,
+                 0.0f, 0.0f, 0.0f, 0.35f, 24);
+        counts[nfan++] = 26;
+        /* actually draw a rect via two triangles instead of a fan */
+        (void)bg_first;
+        k -= 26 * 6;  /* undo the fan, use a quad below */
+        --nfan;
+        {
+            int qf = k / 6;
+            float qv[4][2] = {{bgx, bgy}, {bgx + bgw, bgy}, {bgx + bgw, bgy + bgh}, {bgx, bgy + bgh}};
+            int qi[6] = {0, 1, 2, 0, 2, 3};
+            for (int t = 0; t < 6; ++t) {
+                buf[k++] = qv[qi[t]][0]; buf[k++] = qv[qi[t]][1];
+                buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.40f;
+            }
+            first[nfan] = qf;
+            counts[nfan++] = 6;
+        }
+        float ty = bgy + 3.0f * (float)scale;
+        k += label_right(&buf[k], rx, ty + 3.5f * (float)scale, scale, buf_fps,
+                         0.4f, 1.0f, 0.4f, 0.90f);
+        ty += rh;
+        k += label_right(&buf[k], rx, ty + 3.5f * (float)scale, scale, buf_ft,
+                         0.4f, 0.8f, 1.0f, 0.90f);
+    }
 
     /* Save GL state. */
     GLint prev_prog = 0, prev_vao = 0, prev_buf = 0;
