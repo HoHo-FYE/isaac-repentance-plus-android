@@ -183,8 +183,11 @@ static int js_button(uint16_t pad_bit, int raw_index) {
     return SDL_JoystickGetButton(g_js, raw_index) ? 1 : 0;
 }
 
+static int g_pad_scanned;
+
 static void pad_scan(void) {
     if (g_pad || g_js) return;
+    if (g_pad_scanned) return;
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
         if (SDL_IsGameController(i)) { pad_open(i); return; }
     }
@@ -194,6 +197,7 @@ static void pad_scan(void) {
         js_open(i);
         if (g_js) return;
     }
+    g_pad_scanned = 1;   /* nothing found; don't re-scan every frame */
 }
 
 static int pad_start(void) {
@@ -265,6 +269,7 @@ static void pump_events(void) {
             pad_open(e.cdevice.which);
             break;
         case SDL_JOYDEVICEADDED:
+            g_pad_scanned = 0;
             pad_scan();
             break;
         case SDL_CONTROLLERDEVICEREMOVED:
