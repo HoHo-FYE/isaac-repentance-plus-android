@@ -91,8 +91,8 @@ static void zone_center(int zone, float *cx, float *cy, float *r) {
     case Z_LALT:   *cx = px(0.78f); *cy = py(0.32f); *r = m * 0.055f; break;
     case Z_TAB:    *cx = px(0.45f); *cy = py(0.88f); *r = m * 0.050f; break;
     case Z_ENTER:  *cx = px(0.55f); *cy = py(0.88f); *r = m * 0.055f; break;
-    case Z_LSTICK: *cx = px(0.15f); *cy = py(0.72f); *r = m * 0.130f; break;
-    case Z_RSTICK: *cx = px(0.85f); *cy = py(0.72f); *r = m * 0.130f; break;
+    case Z_LSTICK: *cx = px(0.15f); *cy = py(0.88f); *r = m * 0.080f; break;
+    case Z_RSTICK: *cx = px(0.85f); *cy = py(0.88f); *r = m * 0.080f; break;
     default:       *cx = px(0.50f); *cy = py(0.50f); *r = m * 0.050f; break;
     }
 }
@@ -109,10 +109,9 @@ static int hit_zone(float nx, float ny) {
         float dx = x - cx, dy = y - cy;
         if (dx * dx + dy * dy <= r * r * 1.21f) return order[i];   /* 10% slop */
     }
-    /* Left half below the shoulders = left stick. */
-    if (x < px(0.50f) && y > py(0.26f)) return Z_LSTICK;
-    /* Right half below the shoulders = right stick. */
-    if (x > px(0.50f) && y > py(0.26f)) return Z_RSTICK;
+    /* Left-bottom quadrant = left stick (WASD).  Right-bottom = right stick (arrows). */
+    if (x < px(0.50f) && y > py(0.50f)) return Z_LSTICK;
+    if (x > px(0.50f) && y > py(0.50f)) return Z_RSTICK;
     return Z_NONE;
 }
 
@@ -189,17 +188,15 @@ static void publish(void) {
         case Z_LSTICK: {
             float r; float cx, cy;
             zone_center(Z_LSTICK, &cx, &cy, &r);
-            float rnx = r / (float)(g_dw > 0 ? g_dw : 1);
-            float rny = r / (float)(g_dh > 0 ? g_dh : 1);
-            float ax = (g_f[i].x - g_f[i].x0) / rnx;
-            float ay = (g_f[i].y - g_f[i].y0) / rny;
-            if (fabsf(ax) < 0.18f) ax = 0;
-            if (fabsf(ay) < 0.18f) ay = 0;
-            if (ax > 1) ax = 1; if (ax < -1) ax = -1;
-            if (ay > 1) ay = 1; if (ay < -1) ay = -1;
-            lx = ax; ly = ay;
-            sx = (int)(ax * 32767.0f);
-            sy = -(int)(ay * 32767.0f);
+            float dx = px(g_f[i].x) - px(g_f[i].x0);
+            float dy = py(g_f[i].y) - py(g_f[i].y0);
+            lx = dx; ly = dy;
+            float d = sqrtf(dx * dx + dy * dy);
+            float nr = r > 0 ? d / r : 0;
+            sx = (int)(dx / (r > 0 ? r : 1) * 32767.0f);
+            sy = -(int)(dy / (r > 0 ? r : 1) * 32767.0f);
+            if (sx > 32767) sx = 32767; if (sx < -32768) sx = -32768;
+            if (sy > 32767) sy = 32767; if (sy < -32768) sy = -32768;
             break;
         }
         case Z_RSTICK: {
@@ -231,14 +228,34 @@ static void publish(void) {
     }
     prev_w = w;
 
-    /* --- keyboard events for left stick (WASD) --- */
+    /* --- keyboard events for left stick (8-direction WASD) --- */
     {
-        float th = 0.30f;
-        int cur[4] = { ly < -th, lx < -th, ly > th, lx > th };
-        for (int d = 0; d < 4; ++d) {
-            if (cur[d] && !g_lstick_held[d])  push_key(g_lstick_keys[d], 1);
-            if (!cur[d] && g_lstick_held[d])  push_key(g_lstick_keys[d], 0);
-            g_lstick_held[d] = cur[d];
+        float th = 0.0f;
+        if (fabsf(lx) > th || fabsf(ly) > th) {
+            float ang = atan2f(ly, lx);   /* screen coords: +y = down */
+            /* Snap to nearest of 8 sectors (45° each). */
+            int dir = (int)((ang + 3.14159265f) / 0.78539816f + 0.5f) % 8;
+            int w = 0, a = 0, s = 0, d = 0;
+            switch (dir) {
+            case 0:  a = 1;        break;   /* left         */
+            case 1:  w = 1; a = 1; break;   /* up-left      */
+            case 2:  w = 1;        break;   /* up           */
+            case 3:  w = 1; d = 1; break;   /* up-right     */
+            case 4:  d = 1;        break;   /* right        */
+            case 5:  s = 1; d = 1; break;   /* down-right   */
+            case 6:  s = 1;        break;   /* down         */
+            case 7:  s = 1; a = 1; break;   /* down-left    */
+            }
+            int cur[4] = { w, a, s, d };
+            for (int k = 0; k < 4; ++k) {
+                if (cur[k] && !g_lstick_held[k])  push_key(g_lstick_keys[k], 1);
+                if (!cur[k] && g_lstick_held[k])  push_key(g_lstick_keys[k], 0);
+                g_lstick_held[k] = cur[k];
+            }
+        } else {
+            for (int k = 0; k < 4; ++k) {
+                if (g_lstick_held[k]) { push_key(g_lstick_keys[k], 0); g_lstick_held[k] = 0; }
+            }
         }
     }
     /* --- keyboard events for right stick (arrows) --- */
@@ -357,7 +374,7 @@ static const unsigned char *glyph5x7(char c) {
     static const unsigned char L[5] = {0x7F, 0x40, 0x40, 0x40, 0x40};
     static const unsigned char N[5] = {0x7F, 0x04, 0x08, 0x10, 0x7F};
     static const unsigned char P[5] = {0x7F, 0x09, 0x09, 0x09, 0x06};
-    static const unsigned char Q[5] = {0x7E, 0x11, 0x11, 0x11, 0x7E};
+    static const unsigned char Q[5] = {0x7E, 0x41, 0x41, 0x51, 0x3E};
     static const unsigned char R[5] = {0x7F, 0x19, 0x29, 0x49, 0x06};
     static const unsigned char S[5] = {0x26, 0x49, 0x49, 0x49, 0x32};
     static const unsigned char T[5] = {0x01, 0x01, 0x7F, 0x01, 0x01};
@@ -497,27 +514,29 @@ void isaac_touchpad_draw(int dw, int dh) {
         counts[nfan++] = 24;
     }
 
-    /* Sticks: base ring + knob (no label). */
+    /* Sticks: hidden until touched, then base at touch origin + knob follows
+     * the thumb.  Floating-joystick style. */
     {
         int stick_zones[2] = { Z_LSTICK, Z_RSTICK };
         for (int si = 0; si < 2; ++si) {
-            float cx, cy, r;
+            float r;
+            float cx, cy;
             zone_center(stick_zones[si], &cx, &cy, &r);
-            first[nfan] = k / 6;
-            k += fan(&buf[k], cx, cy, r, 1.0f, 1.0f, 1.0f, 0.12f, 24);
-            counts[nfan++] = 26;
-            float kx = cx, ky = cy;
+            int active = -1;
             for (int f = 0; f < MAX_FINGERS; ++f) {
-                if (g_f[f].zone == stick_zones[si]) {
-                    kx = px(g_f[f].x); ky = py(g_f[f].y);
-                    float dx = kx - cx, dy = ky - cy;
-                    float d = sqrtf(dx * dx + dy * dy);
-                    if (d > r && d > 0.001f) { kx = cx + dx / d * r; ky = cy + dy / d * r; }
-                    break;
-                }
+                if (g_f[f].zone == stick_zones[si]) { active = f; break; }
             }
+            if (active < 0) continue;   /* hidden when not touched */
+            float ox = px(g_f[active].x0), oy = py(g_f[active].y0);
+            float kx = px(g_f[active].x),  ky = py(g_f[active].y);
+            float dx = kx - ox, dy = ky - oy;
+            float d = sqrtf(dx * dx + dy * dy);
+            if (d > r && d > 0.001f) { kx = ox + dx / d * r; ky = oy + dy / d * r; }
             first[nfan] = k / 6;
-            k += fan(&buf[k], kx, ky, r * 0.42f, 1.0f, 1.0f, 1.0f, 0.40f, 20);
+            k += fan(&buf[k], ox, oy, r, 1.0f, 1.0f, 1.0f, 0.18f, 24);
+            counts[nfan++] = 26;
+            first[nfan] = k / 6;
+            k += fan(&buf[k], kx, ky, r * 0.42f, 1.0f, 1.0f, 1.0f, 0.50f, 20);
             counts[nfan++] = 22;
         }
     }
@@ -527,8 +546,7 @@ void isaac_touchpad_draw(int dw, int dh) {
     for (unsigned i = 0; i < sizeof btns / sizeof btns[0]; ++i) {
         float cx, cy, r;
         zone_center(btns[i].zone, &cx, &cy, &r);
-        int len = (int)strlen(btns[i].label);
-        int scale = len <= 1 ? (int)(r * 0.16f) : len == 2 ? (int)(r * 0.11f) : (int)(r * 0.065f);
+        int scale = (int)(r * 0.11f);
         if (scale < 2) scale = 2;
         k += label(&buf[k], cx, cy, scale, btns[i].label, 0.0f, 0.0f, 0.0f, 0.85f);
     }

@@ -294,6 +294,9 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
     int16_t tax[4] = { 0, 0, 0, 0 };
     uint8_t ttrig[2] = { 0, 0 };
     int touch = isaac_touchpad_get(&tw, tax, ttrig);
+    /* Report XInput connected when a real gamepad OR the touchpad sticks are
+     * active.  Sticks feed analog axes (360° + light push) through XInput;
+     * buttons go through keyboard events. */
     if (slot != 0 || (!g_pad && !g_js && !touch)) return 0;
     uint16_t w = 0;
     if (g_pad) {
@@ -349,8 +352,8 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
     if (touch) {
         w |= tw;
         if (tax[0] || tax[1]) {
-            s[0] = axis(tax[0], 0);
-            s[1] = axis(tax[1], 0);
+            s[0] = tax[0];   /* touchpad axes: no dead zone, full analog */
+            s[1] = tax[1];
         }
     }
     ++packet;
