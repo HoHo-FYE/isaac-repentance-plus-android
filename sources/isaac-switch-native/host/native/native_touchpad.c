@@ -22,6 +22,32 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Direct keyboard injection: avoids the SDL event queue (re-entrancy issues
+ * on some emulator runtimes).  isaac_input_key pushes WM_KEYDOWN/WM_KEYUP
+ * into the game's message queue. */
+extern void isaac_input_key(uint32_t vk, uint32_t scancode, int extended, int down);
+
+/* Minimal scancode -> (vk, set1-scancode) map matching native_window_sdl.c. */
+struct keymap { SDL_Scancode sc; uint32_t vk, code; int ext; };
+static const struct keymap g_keymap[] = {
+    { SDL_SCANCODE_ESCAPE,  0x1B, 0x01, 0 },
+    { SDL_SCANCODE_R,       0x52, 0x13, 0 },
+    { SDL_SCANCODE_SPACE,   0x20, 0x39, 0 },
+    { SDL_SCANCODE_E,       0x45, 0x12, 0 },
+    { SDL_SCANCODE_Q,       0x51, 0x10, 0 },
+    { SDL_SCANCODE_LALT,    0x12, 0x38, 0 },
+    { SDL_SCANCODE_TAB,     0x09, 0x0F, 0 },
+    { SDL_SCANCODE_RETURN,  0x0D, 0x1C, 0 },
+    { SDL_SCANCODE_W,       0x57, 0x11, 0 },
+    { SDL_SCANCODE_A,       0x41, 0x1E, 0 },
+    { SDL_SCANCODE_S,       0x53, 0x1F, 0 },
+    { SDL_SCANCODE_D,       0x44, 0x20, 0 },
+    { SDL_SCANCODE_UP,      0x26, 0x48, 1 },
+    { SDL_SCANCODE_DOWN,    0x28, 0x50, 1 },
+    { SDL_SCANCODE_LEFT,    0x25, 0x4B, 1 },
+    { SDL_SCANCODE_RIGHT,   0x27, 0x4D, 1 },
+};
+
 /* ---- enable ------------------------------------------------------------- */
 
 static int g_enabled = -1;
@@ -116,13 +142,12 @@ static const SDL_Scancode g_rstick_keys[4] = {
 };
 
 static void push_key(SDL_Scancode sc, int down) {
-    if (sc == SDL_SCANCODE_UNKNOWN) return;
-    SDL_Event e;
-    SDL_zero(e);
-    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-    e.key.keysym.scancode = sc;
-    e.key.repeat = 0;
-    SDL_PushEvent(&e);
+    for (unsigned i = 0; i < sizeof g_keymap / sizeof g_keymap[0]; ++i) {
+        if (g_keymap[i].sc == sc) {
+            isaac_input_key(g_keymap[i].vk, g_keymap[i].code, g_keymap[i].ext, down);
+            return;
+        }
+    }
 }
 
 /* ---- published state (for the overlay) ----------------------------------- */
@@ -452,7 +477,7 @@ void isaac_touchpad_draw(int dw, int dh) {
     g_dw = dw;
     g_dh = dh;
 
-    static float buf[16384];
+    static float buf[65536];
     int counts[32], first[32], nfan = 0, k = 0;
     uint16_t buttons = atomic_load(&g_buttons);
 
