@@ -648,7 +648,7 @@ void isaac_touchpad_draw(int dw, int dh) {
         snprintf(str, sizeof str, "%.0f FPS  %.1f MS", g_fps.fps_ema, g_fps.ft_ema);
         int scale = 3;
         float rx = (float)dw - 100.0f;
-        float ry = 50.0f;
+        float ry = 6.0f;
         int len = (int)strlen(str);
         float tw = (float)(len * 6 - 1) * (float)scale;
         float bgw = tw + 12.0f, bgh = 7.0f * scale + 8.0f;
