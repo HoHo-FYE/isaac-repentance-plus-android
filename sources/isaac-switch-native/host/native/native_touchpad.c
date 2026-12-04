@@ -648,23 +648,31 @@ void isaac_touchpad_draw(int dw, int dh) {
         snprintf(str_fps, sizeof str_fps, "%.0f FPS", g_fps.fps_ema);
         snprintf(str_ft,  sizeof str_ft,  "%.1f MS", g_fps.ft_ema);
         int scale = 2;
-        float rx = (float)dw - 4.0f;          /* right edge */
-        float ry = 3.0f;                      /* top edge */
-        /* background: two triangles */
-        float bgw = 56.0f, bgh = 22.0f;
+        float rx = (float)dw - 4.0f;
+        float ry = 3.0f;
+        /* bright background rect (2 triangles) */
+        float bgw = 72.0f, bgh = 24.0f;
         float bgx = rx - bgw, bgy = ry;
         float qv[4][2] = {{bgx,bgy},{bgx+bgw,bgy},{bgx+bgw,bgy+bgh},{bgx,bgy+bgh}};
         int qi[6] = {0,1,2, 0,2,3};
         for (int t = 0; t < 6; ++t) {
             buf[k++] = qv[qi[t]][0]; buf[k++] = qv[qi[t]][1];
-            buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.55f;
+            buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.0f; buf[k++] = 0.65f;
         }
-        k += label_right(&buf[k], rx - 4.0f, ry + 4.0f, scale, str_fps,
-                         0.3f, 1.0f, 0.3f, 1.0f);
-        k += label_right(&buf[k], rx - 4.0f, ry + 14.0f, scale, str_ft,
-                         0.3f, 0.8f, 1.0f, 1.0f);
+        k += label_right(&buf[k], rx - 4.0f, ry + 5.0f, scale, str_fps,
+                         0.2f, 1.0f, 0.2f, 1.0f);
+        k += label_right(&buf[k], rx - 4.0f, ry + 15.0f, scale, str_ft,
+                         0.2f, 0.8f, 1.0f, 1.0f);
     }
     int fps_count = k / 6 - fps_first;
+    {
+        static int once;
+        if (!once) {
+            once = 1;
+            fprintf(stderr, "[native][touchpad] fps overlay: dw=%d dh=%d fps_first=%d fps_count=%d k=%d\n",
+                    dw, dh, fps_first, fps_count, k);
+        }
+    }
 
     /* Save GL state. */
     GLint prev_prog = 0, prev_vao = 0, prev_buf = 0;
@@ -684,6 +692,7 @@ void isaac_touchpad_draw(int dw, int dh) {
 
     if (!g_prog) gl_setup();
 
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
@@ -696,8 +705,10 @@ void isaac_touchpad_draw(int dw, int dh) {
     for (int i = 0; i < nfan; ++i) {
         glDrawArrays(GL_TRIANGLE_FAN, first[i], counts[i]);
     }
-    if (lab_count > 0) glDrawArrays(GL_TRIANGLES, lab_first, lab_count);
-    if (fps_count > 0) glDrawArrays(GL_TRIANGLES, fps_first, fps_count);
+    if (lab_count > 0 || fps_count > 0) {
+        int total = k / 6 - lab_first;
+        if (total > 0) glDrawArrays(GL_TRIANGLES, lab_first, total);
+    }
 
     glUseProgram((GLuint)prev_prog);
     glBindVertexArray((GLuint)prev_vao);
