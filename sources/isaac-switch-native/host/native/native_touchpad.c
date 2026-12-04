@@ -231,8 +231,19 @@ static void publish(void) {
         float th = 0.0f;
         if (fabsf(lx) > th || fabsf(ly) > th) {
             float ang = atan2f(ly, lx);   /* screen coords: +y = down */
-            /* Snap to nearest of 8 sectors (45° each). */
-            int dir = (int)((ang + 3.14159265f) / 0.78539816f + 0.5f) % 8;
+            /* Unequal sectors: cardinal 30°, diagonal 60°.  Normalised
+             * v = (ang+pi)/(pi/4) maps [-pi,pi] -> [0,8). */
+            float v = (ang + 3.14159265f) / 0.78539816f;
+            int dir;
+            if      (v < 0.333f)  dir = 0;   /* left  (30°) */
+            else if (v < 1.667f)  dir = 1;   /* up-left (60°) */
+            else if (v < 2.333f)  dir = 2;   /* up (30°) */
+            else if (v < 3.667f)  dir = 3;   /* up-right (60°) */
+            else if (v < 4.333f)  dir = 4;   /* right (30°) */
+            else if (v < 5.667f)  dir = 5;   /* down-right (60°) */
+            else if (v < 6.333f)  dir = 6;   /* down (30°) */
+            else if (v < 7.667f)  dir = 7;   /* down-left (60°) */
+            else                  dir = 0;   /* left (wrap) */
             int w = 0, a = 0, s = 0, d = 0;
             switch (dir) {
             case 0:  a = 1;        break;   /* left         */
