@@ -366,7 +366,12 @@ int isaac_native_pad_state(int slot, uint8_t *out) {
     /* The touch overlay merges in: its buttons press alongside the pad's and
      * its left stick wins whenever a thumb is on it. */
     if (touch) {
-        w |= tw;
+        /* Map touchpad zones to XInput bits explicitly.  The zone bitmask
+         * (Z_ESC=3, Z_R=4, ...) must NOT be OR'd into the XInput word --
+         * zone 3 collides with XInput DPad-Right.  Only Start and Back are
+         * mapped to XInput (for menu navigation); the rest are keyboard-only. */
+        if (tw & (1u << 10)) w |= 0x0010;   /* Z_ENTER -> Start */
+        if (tw & (1u << 3))  w |= 0x0020;   /* Z_ESC   -> Back  */
         if (tax[0] || tax[1]) {
             s[0] = tax[0];   /* touchpad axes: no dead zone, full analog */
             s[1] = tax[1];

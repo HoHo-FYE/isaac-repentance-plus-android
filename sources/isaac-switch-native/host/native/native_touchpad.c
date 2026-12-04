@@ -284,14 +284,14 @@ static void publish(void) {
 
 int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4], uint8_t triggers[2]) {
     if (!isaac_touchpad_enabled()) return 0;
-    /* Virtual controller sends keyboard events only.  Return 0 so the XInput
-     * layer reports no controller: the zone bitmask (Z_ESC=3 -> bit 3) would
-     * collide with XInput DPad-Right, and the stick axes would trigger
-     * gamepad input alongside the WASD / arrow-key keyboard events. */
-    *buttons = 0;
+    /* Return zone bitmask (not XInput bits).  native_window_sdl.c maps
+     * specific zones to XInput Start/Back; the rest go through keyboard
+     * events only.  The zone bitmask must NOT be OR'd into the XInput word
+     * directly -- Z_ESC=3 collides with XInput DPad-Right. */
+    *buttons = atomic_load(&g_buttons);
     axes[0] = axes[1] = axes[2] = axes[3] = 0;
     triggers[0] = triggers[1] = 0;
-    return 0;
+    return 1;
 }
 
 /* ---- events (game thread) ------------------------------------------------ */
