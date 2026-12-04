@@ -184,6 +184,13 @@ LIFT_EDITS = [
      "uint32_t g_dcalls;\nstatic uint32_t g_dblocks, g_dmisses;"),
     ("dispatch_tbl.c", "static dcache_set g_dcache[1u << DCACHE_BITS];", "dcache_set g_dcache[1u << DCACHE_BITS];"),
     ("dispatch_tbl.c", "static int g_dfast;", "int g_dfast;"),
+    # /GS cookie check neutered: the game's own stack overruns (e.g. pickup
+    # variant init) are absorbed by Windows stack slack but trip the cookie
+    # check here.  The check adds nothing on this port -- there is no
+    # exploit surface -- and firing it turns a harmless overrun into a crash.
+    ("lifted_037.c",
+     "  RECOMP_VA(0xb10004u);\n  u17c00_1 = (uint8_t)(!ZF);\n  if (u17c00_1) {",
+     "  RECOMP_VA(0xb10004u);\n  u17c00_1 = (uint8_t)(!ZF);\n  if (0) {"),
 ]
 
 

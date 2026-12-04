@@ -1,0 +1,15 @@
+--- a/scripts/recomp/host/src/host_shims_heap.c
++++ b/scripts/recomp/host/src/host_shims_heap.c
+@@ -194,6 +194,12 @@
+         ++g_stat.corrupt;
+         isaac_log("[isaac][heap] free(0x%08x): header/footer disagree (size %u) "
+                   "-- a guest overrun; ignoring the free.", p, sz);
++        if (b >= g_arena_lo + HDR_BYTES) {
++            uint32_t pf = isaac_r32(b - FTR_BYTES);
++            uint32_t psz = pf & ~(ALIGN - 1u);
++            isaac_log("[isaac][heap]   prev_footer=0x%08x prev_block=0x%08x..0x%08x (sz %u) "
++                      "raw_hdr=0x%08x", pf, b - psz, b, psz, isaac_r32(b));
++        }
+         return;
+     }
+     g_stat.live -= sz;
