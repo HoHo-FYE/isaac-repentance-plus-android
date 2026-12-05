@@ -137,7 +137,7 @@ adb push repentance_zh.a /sdcard/Android/data/com.isaacrebirth.port/files/guest/
 ## 项目结构
 
 ```
-sources/isaac-switch-native/
+sources/isaac-repentance-plus-android/
 ├── host/
 │   ├── android/          # Android 入口、APK 构建
 │   ├── native/           # 平台原生代码
