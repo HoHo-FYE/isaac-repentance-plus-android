@@ -2,10 +2,10 @@
 
 ## 项目概述
 
-本项目将《The Binding of Isaac: Repentance+》v1.9.7.20 通过 AArch64 重编译技术原生移植到 Android 平台，支持虚拟触屏手柄、Mod 加载、完整游戏体验（菜单、商店等）。
+本项目将《The Binding of Isaac: Repentance+》v1.9.7.20 通过静态重编译为C语言,原生移植到 Android 平台，支持虚拟触屏手柄、Mod 加载、完整游戏体验。
 
-**目标设备**: 骁龙 8 Gen 3 (2509FPN0BC) / Android 17，MuMu 模拟器
-**架构**: x86 → AArch64 二进制重编译 (recompilation)
+**目标设备**: 骁龙 8 Gen 5 / Android 17，MuMu 模拟器
+**架构**: x86 → Arm64 二进制重编译 (recompilation)
 **游戏版本**: Repentance+ v1.9.7.20
 
 ---
@@ -14,7 +14,7 @@
 
 ### 1. 二进制重编译 (Recompilation)
 
-采用 **lift + dispatch** 架构将 x86 游戏二进制转换为 AArch64 可执行代码：
+采用 **lift + dispatch** 架构将 x86 游戏二进制转换为 Arm64 可执行代码：
 
 - **Lift 阶段**: 将 x86 指令翻译为 C 代码（`lifted_*.c`），保留原始语义
 - **Dispatch 阶段**: 生成间接调用分发表（`dispatch_tbl.c`），处理函数指针和虚表
@@ -40,14 +40,9 @@
 ### 4. 中文本地化
 
 **贴图替换方案**:
-- 替换 `repentance_zh.a` 归档（12MB mod 版，纯贴图替换）
+- 替换 `repentance_zh.a` 归档（纯贴图替换）
 - 覆盖范围：主菜单、存档选择、游戏内教程、标题画面
 - CJK 字体：`font/cjk/lanapixel.fnt` 通过 fopen 层重定向
-
-**翻译表**（mod `config.ini` `[Trans]` 节）:
-- 属性名：移速/射速/伤害/射程/弹速/幸运
-- 掉落物：红心/魂心/黑心/炸弹/钥匙/金币
-- 状态效果：伤害提升/移速降低 等
 
 ---
 
@@ -61,15 +56,14 @@
 | FPS 叠加层 | ✅ | 右上角显示帧率和帧时间 |
 | 中文贴图替换 | ✅ | 菜单/教程/标题全中文 |
 | CJK 字体渲染 | ✅ | LanaPixel 字体，无乱码 |
-| Mod 加载 | ✅ | Fiend Folio 等 mod 可加载 |
+| Mod 加载 | ✅ | mod 可加载 |
 | 游戏内游玩 | ✅ | 可进入游戏、拾取道具、战斗 |
-| XInput 过滤 | ✅ | 过滤 uinput-xiaomi 幻影控制器 |
 
 ### ⏳ 待完善
 | 功能 | 状态 | 说明 |
 |------|------|------|
 | 动态文本翻译 | ⏳ | 道具描述等走 StringTable，需 hook |
-| 全量中文化 | ⏳ | 仅覆盖 mod 贴图，非全量 |
+| 全量中文化 | ⏳ | 仅覆盖游戏贴图，非全量 |
 | 真机优化 | ⏳ | 骁龙 8 Gen 3 性能调优 |
 
 ---
@@ -78,7 +72,7 @@
 
 ### 1. XInput 控制器过滤
 
-**问题**: `uinput-xiaomi` 幻影控制器（0 轴 + 0 帽 + 18 按钮）被识别为手柄
+**问题**: `uinput-xiaomi` 虚拟键盘（0 轴 + 0 帽 + 18 按钮）被识别为手柄
 
 **修复**:
 - `js_open`: 跳过 0 轴 + 0 帽的设备
@@ -94,6 +88,7 @@
 - 主菜单: 新游戏 / 继续游戏 / 联网模式 / 挑战 / 统计数据 / 选项 / 模组
 - 存档选择: 选择存档 / 存档1 / 存档2 / 存档3 / 删除存档
 - 游戏内教程: 移动 / 攻击 / 炸弹
+- 所有贴图部分
 
 ### 3. StringTable 翻译（待实现）
 
@@ -105,7 +100,6 @@
 - `sub_00a0c160` → 15 个调用点，但参数为空
 - `ArchivedFile::read` → 修改解压数据导致崩溃
 
-**mod 的方案**: `inject.bin` 用 `VirtualProtect` 动态 patch 游戏代码
 
 ---
 
@@ -186,9 +180,3 @@ sources/isaac-switch-native/
 4. **Mod 兼容性**: 更多 mod 的兼容性测试
 
 ---
-
-## 致谢
-
-- **上游项目**: `erofey88/isaac-repentance-plus-native-aarch64`
-- **中文 mod**: `cn_rep+_3568677664`（贴图替换 + 翻译表）
-- **游戏开发商**: Nicalis / Edmund McMillen
