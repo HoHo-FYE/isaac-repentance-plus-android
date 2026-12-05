@@ -166,19 +166,9 @@ LIFT_HOOKS = [
     (None, "  RECOMP_VA(0x410043u);\n", "  isaac_hook_anm2_text(ESP);\n"),
     (None, "  if (on) isaac_probe_str(0xa314c0u, \"stream open\", MEMR32(s->ESP + 4u));\n",
      "  isaac_hook_stream_path(s->ESP);\n"),
-    # StringTable::GetString (sub_00a272d0) translation hook.
-    # ECX=this, EBP+8=category, EBP+0xc=language, EBP+0x10=key, EBP+0x14=&error.
-    # Returns localized string pointer in EAX.  At the return point, if the
-    # key has a Chinese translation, replace EAX with a guest-allocated copy.
-    (None, "  RECOMP_VA(0xa0c160u);\n",
-     "  isaac_log(\"[isaac][strtrans] sub_00a0c160 called\");\n"),
-    (None, "  RECOMP_VA(0xa27b61u);\n",
-     "  { uint32_t _cn_key = MEMR32(EBP + 0x10u); uint32_t _cn_eax = EAX; isaac_hook_strtrans(_cn_key, &_cn_eax); EAX = _cn_eax; }\n"),
 ]
 HOOK_DECLS = ("#include <stdint.h>\nvoid isaac_hook_anm2_text(uint32_t esp);\n"
-              "void isaac_hook_stream_path(uint32_t esp);\n"
-              "void isaac_hook_strtrans(uint32_t key_va, uint32_t *eax_out);\n"
-              "void isaac_log(const char *fmt, ...);\n")
+              "void isaac_hook_stream_path(uint32_t esp);\n")
 
 # Replacements in the generated files: (file, old, new); old must occur once.
 #   dispatch_tbl.c, the cache hit of every indirect call: the per-entry census

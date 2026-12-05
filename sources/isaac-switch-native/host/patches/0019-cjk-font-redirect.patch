@@ -1,0 +1,17 @@
+--- a/scripts/recomp/host/src/host_shims_fs.c
++++ b/scripts/recomp/host/src/host_shims_fs.c
+@@ -982,6 +982,14 @@
+     if (!fs_key(p, key, sizeof key)) { isaac_w32(ERRNO_CELL_VA, 2u); cpu->EAX = 0; return; }
+     /* empty key (root) is never a file */
+     if (!key[0]) { isaac_w32(ERRNO_CELL_VA, 2u); cpu->EAX = 0; return; }
++    /* CJK font redirect: load LanaPixel instead of Terminus when Chinese
++     * resources are present.  Keys are lowercase (fs_key normalises). */
++    if (!strcmp(key, "font/terminus.fnt") || !strcmp(key, "font/terminus8.fnt")) {
++        if (fs_find("font/cjk/lanapixel.fnt")) {
++            strcpy(key, "font/cjk/lanapixel.fnt");
++            isaac_log("[isaac][fs] font redirect -> %s", key);
++        }
++    }
+     char mode[16];
+     (void)isaac_guest_cstr(isaac_arg(cpu, 1), mode, sizeof mode, "fopen mode");
+     fs_entry *e = fs_find(key);
