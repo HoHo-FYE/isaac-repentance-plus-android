@@ -291,7 +291,10 @@ int isaac_touchpad_get(uint16_t *buttons, int16_t axes[4], uint8_t triggers[2]) 
     *buttons = atomic_load(&g_buttons);
     axes[0] = axes[1] = axes[2] = axes[3] = 0;
     triggers[0] = triggers[1] = 0;
-    return 1;
+    /* Only report connected when there's actual touch input (buttons or
+     * stick activity).  Always reporting connected makes the game show
+     * a phantom XInput controller whenever a key is pressed. */
+    return (*buttons != 0) ? 1 : 0;
 }
 
 /* ---- events (game thread) ------------------------------------------------ */
