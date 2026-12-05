@@ -21,7 +21,7 @@ set "NATIVE_OUT=%BUILD_OUT%\browsing-android"
 :: Tool paths (relative to script)
 set "TOOLS=%REPO%sources\isaac-switch-native\.tools"
 set "BUILD_OUT=%REPO%build"
-set "UPSTREAM=%BUILD_OUT%\browsing-port\repo"
+set "UPSTREAM=%REPO%sources\isaac-build\upstream"
 set "NATIVE_OUT=%BUILD_OUT%\browsing-android"
 
 :: Tool paths
@@ -29,6 +29,12 @@ set "NDK=%TOOLS%\android-ndk-r27c"
 set "SDK=%TOOLS%\android-sdk"
 set "JDK=C:\Program Files\Java\jdk-21.0.12.1"
 set "PYTHON=python"
+
+:: Add Git tools to PATH (for patch command)
+set "GIT_TOOLS=%TOOLS%\git\usr\bin"
+if exist "%GIT_TOOLS%\patch.exe" (
+    set "PATH=%GIT_TOOLS%;%PATH%"
+)
 
 :: Check tools
 echo.
@@ -106,41 +112,20 @@ echo [OK] Game files check passed
 echo.
 
 :: ============================================================================
-:: 2. Prepare upstream checkout
+:: 2. Verify upstream checkout
 :: ============================================================================
-echo [1/5] Preparing upstream checkout...
+echo [1/5] Verifying upstream checkout...
 echo.
 
-:: Clean old upstream directory
-if exist "%UPSTREAM%" (
-    echo   Cleaning old upstream directory...
-    rmdir /s /q "%UPSTREAM%"
-)
-mkdir "%UPSTREAM%\output\recomp\lift\gu" 2>nul
-mkdir "%UPSTREAM%\output\recomp\host" 2>nul
-mkdir "%UPSTREAM%\tools" 2>nul
-
-:: Copy game PE file
-echo   Copying game PE file...
-copy "%GAME_DIR%\isaac-ng.exe" "%UPSTREAM%\tools\isaac-ng.unpacked.exe" >nul
-if errorlevel 1 (
-    echo [ERROR] Failed to copy game file
+if not exist "%UPSTREAM%\output\recomp\lift\gu\lifted_000.c" (
+    echo [ERROR] Lifted files not found in upstream checkout
+    echo   Path: %UPSTREAM%
+    echo   Please run the recompilation pipeline first
     pause
     exit /b 1
 )
 
-:: Copy game resources
-echo   Copying game resources...
-xcopy /e /i /q "%GAME_DIR%\resources" "%UPSTREAM%\resources" >nul
-
-:: Copy upstream tools
-echo   Copying upstream tools...
-if exist "%REPO%sources\isaac-build\upstream" (
-    xcopy /e /i /q "%REPO%sources\isaac-build\upstream\scripts" "%UPSTREAM%\scripts" >nul 2>nul
-    xcopy /e /i /q "%REPO%sources\isaac-build\upstream\tools" "%UPSTREAM%\tools" >nul 2>nul
-)
-
-echo [OK] Upstream checkout ready
+echo [OK] Upstream checkout verified
 echo.
 
 :: ============================================================================
@@ -203,13 +188,13 @@ echo [5/5] Copying Chinese textures...
 echo.
 
 set "CN_TEXTURE=%REPO%resources\repentance_zh.a"
-if not exist "%CN_TEXTURE%" (
+if not exist "!CN_TEXTURE!" (
     set "CN_TEXTURE=%GAME_DIR%\repentance_zh.a"
 )
 
-if exist "%CN_TEXTURE%" (
-    echo   Found Chinese textures: %CN_TEXTURE%
-    copy "%CN_TEXTURE%" "%TOOLS%\android-apk\repentance_zh.a" >nul
+if exist "!CN_TEXTURE!" (
+    echo   Found Chinese textures: !CN_TEXTURE!
+    copy "!CN_TEXTURE!" "%TOOLS%\android-apk\repentance_zh.a" >nul
     echo [OK] Chinese textures copied to APK directory
 ) else (
     echo [!] Chinese textures not found, skipping
