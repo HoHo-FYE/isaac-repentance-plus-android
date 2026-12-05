@@ -136,6 +136,17 @@ static void pad_open(int device_index) {
         return;
     }
     SDL_Joystick *js = SDL_GameControllerGetJoystick(g_pad);
+    /* A pad always has at least one stick or hat; a device with only buttons
+     * (uinput-xiaomi phantom, virtual IR remotes, …) is not a gamepad. */
+    if (SDL_JoystickNumAxes(js) == 0 && SDL_JoystickNumHats(js) == 0) {
+        fprintf(stderr, "[native][sdl] controller %d skipped: \"%s\" has %d buttons "
+                        "but no axes or hats -- not a pad\n",
+                device_index, SDL_GameControllerName(g_pad),
+                SDL_JoystickNumButtons(js));
+        SDL_GameControllerClose(g_pad);
+        g_pad = NULL;
+        return;
+    }
     g_pad_id = SDL_JoystickInstanceID(js);
     fprintf(stderr, "[native][sdl] controller: %s\n", SDL_GameControllerName(g_pad));
 }
