@@ -78,6 +78,7 @@ int SDL_main(int argc, char *argv[]) {
     /* Phones have no pad: the on-screen overlay feeds the XInput state
      * (native_touchpad.c). Set to 0 to hide it when a real pad is attached. */
     setenv("ISAAC_TOUCHPAD", "1", 0);
+    setenv("ISAAC_FS_TRACE", "1", 0);
 
     /* The game's surface follows the screen, asked of the display here (no
      * Java metrics, no per-device constant): 540 rows keep the PC view's 270
